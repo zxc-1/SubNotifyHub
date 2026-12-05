@@ -650,3 +650,18 @@ async def test_finished_maintenance_run_leaves_no_step_running(media_client):
     for key, receipt_state in receipts:
         assert steps[key]["state"] == {"confirmed": "confirmed", "rejected": "failed"}[receipt_state], steps
     assert all(step["state"] != "running" for step in job["steps"]), job["steps"]
+
+
+async def test_maintenance_steps_and_progress_are_named_for_people(media_client):
+    """任务中心不显示 maintenance:<job>:<hash> 这类内部标识：每个维护操作的步骤叫「清空回收站：<账号>」，key 不变。"""
+    client = media_client
+    await _binding(client, "first")
+    await _binding(client, "second")
+    client.runtime.maintenance.adapter = FakeMaintenance()
+    job_id = await _run(client, await _create(client))
+    assert await client.runtime.run_once(client.runtime.jobs.clock())
+    job = (await client.get("/api/media/jobs/" + job_id)).json()["data"]
+    labels = {step["key"]: step["label"] for step in job["steps"]}
+    receipts = {row[0]: row[1] for row in await client.runtime.db.fetchall("SELECT step_key,binding_id FROM mw_operation_receipts WHERE job_id=?", (job_id,))}
+    assert labels == {"maintenance_targets": "准备维护目标", **{key: "清空回收站：" + binding for key, binding in receipts.items()}}, labels
+    assert job["progress"]["label"] == labels[job["progress"]["phase"]]

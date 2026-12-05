@@ -99,3 +99,25 @@ def test_open_step_states_close_by_receipt_first_then_by_the_job_outcome():
     assert closed_step_state("running", "cancelled", ["confirmed", "dispatched"]) == "unknown"
     assert closed_step_state("waiting", "cancelled", ["unknown"]) == "unknown"
     assert closed_step_state("pending", "succeeded", []) == "skipped"
+
+
+async def test_steps_progress_and_progress_events_carry_a_chinese_label_and_keep_their_keys(tmp_path):
+    store = await _store(tmp_path)
+    try:
+        job_id = (await store.create(command("labels"))).job_id
+        claim = await store.claim("worker", 100, 1000)
+        await store.checkpoint(claim, "maintenance_targets", {"state": "confirmed", "processed": 1, "total": 1})
+        await store.checkpoint(claim, "maintenance:job:op", {"phase": "prepared", "label": "清空回收站：账号一"})
+        view = await store.get(job_id)
+        assert [(step["key"], step["label"]) for step in view["steps"]] == [
+            ("maintenance_targets", "准备维护目标"),
+            ("maintenance:job:op", "清空回收站：账号一"),
+        ]
+        assert (view["progress"]["phase"], view["progress"]["label"]) == ("maintenance:job:op", "清空回收站：账号一")
+        events = [event for event in await store.events.list(job_id=job_id) if event["step_key"]]
+        assert [(event["payload"]["progress"]["phase"], event["payload"]["progress"]["label"]) for event in events] == [
+            ("maintenance_targets", "准备维护目标"),
+            ("maintenance:job:op", "清空回收站：账号一"),
+        ]
+    finally:
+        await store.close()

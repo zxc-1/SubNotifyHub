@@ -10,6 +10,7 @@ from domain.media_workflows.errors import MediaWorkflowError
 from domain.media_workflows.states import TERMINAL_JOB_STATES
 from services.media_workflows.db import SqlTransaction
 from services.media_workflows.jobs.display import job_display
+from services.media_workflows.jobs.step_labels import step_label
 from services.media_workflows.search.site_links import validated_site_entry
 from services.media_workflows.stores.events import clean_event_text, timestamp
 from services.media_workflows.stores.job_errors import public_error
@@ -39,12 +40,19 @@ def folded_task_name(kind: str, input_json: str) -> str:
 
 
 def _step_progress(step: Row) -> dict:
+    checkpoint = json.loads(step["checkpoint_json"])
     return {
         "phase": step["step_key"],
+        "label": step_label(step["step_key"], checkpoint),
         "processed": step["processed"],
         "total": step["total"],
-        "unit": _public_result(json.loads(step["checkpoint_json"]).get("unit")),
+        "unit": _public_result(checkpoint.get("unit")),
     }
+
+
+def checkpoint_progress(step_key: str, payload: dict, processed: int, total: int | None) -> dict:
+    """The progress the job.updated event of one checkpoint carries."""
+    return {"phase": step_key, "label": step_label(step_key, payload), "processed": processed, "total": total, "unit": payload.get("unit")}
 
 
 async def job_progress_in(tx: SqlTransaction, job_ids: list[str]) -> dict[str, dict | None]:
@@ -97,6 +105,7 @@ async def job_detail_in(tx: SqlTransaction, job_id: str, job_state: str) -> dict
         "steps": [
             {
                 "key": step["step_key"],
+                "label": step_label(step["step_key"], json.loads(step["checkpoint_json"])),
                 "state": closed_step_state(step["state"], job_state, receipts.get(step["step_key"], [])),
                 "processed": step["processed"],
                 "total": step["total"],

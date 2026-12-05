@@ -55,6 +55,14 @@ def _targets_step(operations: list, attempt_no: int) -> dict:
     return step
 
 
+_OPERATION_NAMES = {"poster": "刷新海报", "recycle": "清空回收站"}
+
+
+def _operation_label(operation: dict) -> str:
+    """任务中心给一个维护操作步骤显示的名字，例如「清空回收站：<账号>」。"""
+    return f"{_OPERATION_NAMES.get(operation['operation'], '维护操作')}：{operation['name']}"
+
+
 def _failure_summary(completed: list, failed: list) -> str:
     """任务中心「需要处理」卡片上的原因：失败几项、是哪几项。"""
     names = "、".join(str(item["name"]) for item in failed[:3]) + ("等" if len(failed) > 3 else "")
@@ -285,7 +293,7 @@ class MaintenanceTasks:
         async with self.db.transaction() as tx:
             await self.jobs.assert_fence(tx, execution.claim, for_dispatch=True)
             digest = sha256(json.dumps(operation, sort_keys=True).encode()).hexdigest()
-            await self.jobs.checkpoint_in(tx, execution.claim, key, {"phase": "prepared"})
+            await self.jobs.checkpoint_in(tx, execution.claim, key, {"phase": "prepared", "label": _operation_label(operation)})
             await self.receipts.prepare_in(tx, key, execution.claim.job_id, key, definition.kind, operation, digest)
         await self.receipts.mark_dispatched(execution.claim, key)
         try:
@@ -297,7 +305,7 @@ class MaintenanceTasks:
                 return None
             await self.receipts.mark_unknown(execution.claim, key, "OPERATION_OUTCOME_UNKNOWN")
             return await self._verified(execution, key, operation, completed)
-        await self.jobs.checkpoint(execution.claim, key, {"token": token, "review_at_ms": _deadline(execution)})
+        await self.jobs.checkpoint(execution.claim, key, {"token": token, "review_at_ms": _deadline(execution), "label": _operation_label(operation)})
         return await self._verified(execution, key, operation, completed, token=token)
 
     async def _verified(self, execution, key, operation, completed: list, token=None):

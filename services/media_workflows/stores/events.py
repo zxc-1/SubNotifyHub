@@ -50,7 +50,7 @@ _TEXT_FIELDS = frozenset(
 )
 _NUMBER_FIELDS = frozenset({"revision", "duration_ms", "source_rank", "policy_revision", "attempt_no", "query_index", "priority"})
 _BOOL_FIELDS = frozenset({"retryable", "enable_rapid", "queue_paused", "scheduler_paused", "truncated"})
-_PROGRESS_FIELDS = frozenset({"phase", "processed", "total", "unit"})
+_PROGRESS_FIELDS = frozenset({"phase", "label", "processed", "total", "unit"})
 _SAFE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_.:-]{0,79}\Z")
 _URL = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.|(?<!\w)//)[^\s<>'\"]+")
 _CREDENTIAL = re.compile(

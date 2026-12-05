@@ -280,7 +280,7 @@ async def test_event_frames_keep_the_fields_the_frontend_reads(media_client):
     assert [frame["payload"]["state"] for frame in jobs if frame["event_type"] == "job.created"] == ["queued"]
     assert [frame["payload"]["priority"] for frame in jobs if "priority" in frame["payload"]] == [70]
     progress = [frame["payload"]["progress"] for frame in jobs if "progress" in frame["payload"]]
-    assert progress == [{"phase": "scan", "processed": 3, "total": 10, "unit": "files"}]
+    assert progress == [{"phase": "scan", "label": "扫描目录", "processed": 3, "total": 10, "unit": "files"}]
     assert [frame["payload"]["state"] for frame in jobs if frame["event_type"] == "job.finished"] == ["succeeded"]
     queue = frames[-1]["payload"]
     assert (queue["queue_paused"], queue["scheduler_paused"], type(queue["revision"])) == (True, False, int)
@@ -322,7 +322,7 @@ async def test_job_lists_carry_the_progress_the_detail_shows(media_client):
     shown = {}
     for job_id in (running, delayed, queued):
         shown[job_id] = (await media_client.get(f"/api/media/jobs/{job_id}")).json()["data"]["progress"]
-    assert shown[running] == {"phase": "scan", "processed": 4, "total": 9, "unit": "files"} and shown[queued] is None
+    assert shown[running] == {"phase": "scan", "label": "扫描目录", "processed": 4, "total": 9, "unit": "files"} and shown[queued] is None
     for view, expected in (("created", {running, delayed, queued}), ("queue", {queued}), ("delayed", {delayed})):
         items = (await media_client.get("/api/media/jobs", params={"view": view})).json()["data"]["items"]
         assert {job["job_id"]: job["progress"] for job in items} == {job_id: shown[job_id] for job_id in expected}, view

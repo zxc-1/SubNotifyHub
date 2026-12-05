@@ -24,6 +24,7 @@ from services.media_workflows.stores.job_views import (
     _history_view,
     _public_result,
     _state_filter,
+    checkpoint_progress,
     folded_task_name,
     job_detail_in,
     job_progress_in,
@@ -474,7 +475,7 @@ class JobStore:
             now,
             step_key=step_key,
             code=code,
-            fields={"progress": {"phase": step_key, "processed": processed, "total": total, "unit": payload.get("unit")}},
+            fields={"progress": checkpoint_progress(step_key, payload, processed, total)},
         )
 
     @staticmethod
