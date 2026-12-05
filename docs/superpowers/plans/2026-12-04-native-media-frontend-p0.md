@@ -192,6 +192,9 @@
 | 真实任务 · 受理格颜色 | 17be5a2c | `job-presentation` 1 失败 | tasks + media 190 通过 |
 | 真实任务 · 未开始 | 5eb8f518 | `job-presentation` 1 失败 | 191 通过 |
 | 真实任务 · 事件状态中文 | 109adaff | `job-drawer` 1 失败 | 192 通过 |
+| 真实任务 · 步骤状态 | d5f7c173 | `job-presentation` 2、`job-drawer` 2 失败 | tasks + media 195 通过 |
+| 对后端取值 · 来源 | e528553f | `task-view`、`history-deliveries` 各 1 失败 | 197 通过 |
+| 对后端取值 · 单位、投递分项、任务类型 | bdb1394d | `job-presentation` 2、`task-view` 1 失败 | 199 通过 |
 
 T15 收尾（12-05）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --coverage` 180 个文件 1985 通过，覆盖率语句 84.29%、分支 75.16%、函数 85.51%、行 86.2%（阈值 60）；`pnpm build` 通过；e2e 用 4183 端口临时配置、`VITE_BACKEND_URL=http://127.0.0.1:9`，chromium + mobile-chrome 92 通过（另 2 个是截图临时用例，已删）。
 
@@ -209,10 +212,12 @@ T27 联调（12-05）：后端是 Codex 工作树的未提交代码，起在 180
 
 真实任务联调（12-05 第二轮）：后端还是 Codex 工作树（起服务时 HEAD 是 908233ad），临时库，18051。假 Emby 是 `/tmp` 里的本机脚本，监听 18093，能切成正常、慢、失败、核实对不上四种。前端 Vite 5183，浏览器只放行本机请求。同时执行设成 1。造的任务是 MediaHelp 导入预览（不连外部）和维护任务「刷新海报」（连假 Emby）。没往 Codex 工作树写东西：期间新出的文件都是后端线程跑门禁、合并 main 留下的（`.mypy_cache`、`.hypothesis`、`__pycache__`、`artifacts/junit-*`），联调后端带 `PYTHONDONTWRITEBYTECODE=1`，数据都在临时目录。
 - 走了一遍：暂停领取时新建任务、改优先级、取消排队中的任务、恢复领取、执行中、失败、重试成功、取消执行中的任务、核实对不上进待人工确认、取消待人工确认的任务。
-- 查出 10 个前端问题，一个问题一个提交，都先 RED 后 GREEN（上表「真实任务」各行，原因写在各自的提交说明里）。最要紧的两个：暂停领取时排队区是空的（`view=queue` 只给此刻能领取的），这些任务没法取消、没法改优先级；详情抽屉里的任务完成或取消后一直写「排队中」「取消中」（任务移出调度台，等不到更大的 revision）。
+- 先查出 10 个前端问题，一个问题一个提交，都先 RED 后 GREEN（上表「真实任务」前 10 行，原因写在各自的提交说明里）。最要紧的两个：暂停领取时排队区是空的（`view=queue` 只给此刻能领取的），这些任务没法取消、没法改优先级；详情抽屉里的任务完成或取消后一直写「排队中」「取消中」（任务移出调度台，等不到更大的 revision）。
 - 修完用脚本复验 16 项全部通过：暂停时排队区列出 3 个任务并写明已暂停；新建的不进延后；改完优先级序号是 1、2、3；取消、重试的提示是「已取消」「已重新排队」；取消后调度条排队数 3 → 2，历史表出现已取消；执行中写「1 / 1」；失败的「受理」格标红；重试成功后 0.5 秒内抽屉写完成，事件时间线到「任务结束：完成」；取消执行中的任务 20.2 秒后抽屉写已取消；操作事件写「已发出」「结果待核实」；待人工确认的任务能取消完。没有 4xx、5xx 和页面报错；两条 `ERR_ABORTED` 是抽屉连着重读两次，前一次被后一次取消（`superseded`），不是失败。
 - 和设计不一样的地方：设计 6.1 写排队显示 `queue_position`，改成按显示顺序标序号（4ab7f892）；202 回执的 `created` 只对新建任务有意义（cb1e2138）。设计文档这两处已同步改。
-- 推送前全量验证（109adaff）：`pnpm lint`、`pnpm typecheck` rc=0；`pnpm test:unit -- --coverage` 187 个文件 2135 通过，覆盖率语句 85.42%、分支 77.3%、函数 87.17%、行 87.3%；e2e 默认配置（4173 端口空着）、`VITE_BACKEND_URL=http://127.0.0.1:9`，98 通过。
+- 推送前全量验证（109adaff）：`pnpm lint`、`pnpm typecheck` rc=0；`pnpm test:unit -- --coverage` 187 个文件 2135 通过，覆盖率语句 85.42%、分支 77.3%、函数 87.17%、行 87.3%；e2e 默认配置（4173 端口空着）、`VITE_BACKEND_URL=http://127.0.0.1:9`，98 通过。推上去以后 CI（ac2133fc）全绿。
+- 接着拿后端代码逐个对前端的取值表（合同里这些字段都是 `string`，类型检查查不出），又查出 3 处，都先 RED 后 GREEN：步骤状态是后端自己的一套（做完是 `confirmed`），真实后端上完成的导入预览详情写着「legacy_preview confirmed」，部分完成时做完的步骤会被归进「没完成」（d5f7c173，修完在真后端上写「完成」）；任务来源 TG 是 `tg` 不是 `telegram`，历史表选「TG Bot」永远是空的，Rex、热榜、系统也没有（e528553f）；进度单位 `requests` / `pages`、投递分项 `rejected_before_send`、任务类型 `playback.rotate` 缺中文（bdb1394d）。任务状态、事件类型、事件级别、操作回执状态对得上。
+- 再次全量验证（bdb1394d）：`pnpm lint`、`pnpm typecheck` rc=0；`pnpm test:unit -- --coverage` 187 个文件 2142 通过，覆盖率语句 85.45%、分支 77.3%、函数 87.28%、行 87.33%；e2e 98 通过。
 
 没按 TDD 走的地方：
 - `sse.ts` 解析器、`revision.ts`、TopBar / MediaShell 的接线先写了实现再跑测试，没有 RED。
@@ -238,3 +243,4 @@ T27 联调（12-05）：后端是 Codex 工作树的未提交代码，起在 180
 5. 给人看的英文：`services/media_workflows/stores/jobs.py` 第 45～50 行的 `_ERROR_DEFAULTS`（例如 `OPERATION_OUTCOME_UNKNOWN` 的 "A dispatched operation must be reconciled"）、第 834 行重试事件的 "New execution attempt queued"。
 6. 建议：`/health` 直接给同时执行上限。现在 `worker.active` 是 worker 循环数，比同时执行数多一个（留给取消、核实），前端只好另读 `/config`（8f0631be）。
 7. 取消待人工确认的任务时核实又失败，任务退回待人工确认，`cancel_requested_at` 还留着、复核完会取消；但 JobView 不带这个标记，界面没法告诉用户「已请求取消」。
+8. 没有计数的步骤和阶段也报 `processed=0`（`total` 为空，`checkpoint_in` 的默认值），完成的导入预览详情写「已处理 0」「完成 0」，看着像什么都没做；没有计数时应该给 null。
