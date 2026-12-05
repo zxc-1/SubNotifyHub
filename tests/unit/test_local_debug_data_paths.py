@@ -149,6 +149,9 @@ def test_preflight_allows_repo_data_paths_when_explicitly_opted_in(
 ) -> None:
     monkeypatch.setenv("SUBNOTIFY_ALLOW_FORMAL_DATA_WRITE", "1")
     monkeypatch.setattr(data_paths_mod, "path_writable", lambda _p, is_dir=False: True)
+    # 预检按名字导入了 path_writable，只替换 core.data_paths 那份的话，真实检查会在仓库里建出 data/deadletter 和 data/poster_cache
+    checked: list[tuple[Path, bool]] = []
+    monkeypatch.setattr(preflight_mod, "path_writable", lambda p, is_dir=False: checked.append((Path(p), is_dir)) or True)
 
     app = SimpleNamespace(state=SimpleNamespace())
     settings = SimpleNamespace(
@@ -176,6 +179,8 @@ def test_preflight_allows_repo_data_paths_when_explicitly_opted_in(
 
     assert isinstance(preflight, dict)
     assert isinstance(warnings, list)
+    assert (repo_root / "data" / "deadletter", True) in checked
+    assert (poster_cache_dir, True) in checked
 
 
 def test_source_tree_without_git_metadata_keeps_container_data_path(
