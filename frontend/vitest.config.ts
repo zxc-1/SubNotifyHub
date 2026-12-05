@@ -75,6 +75,8 @@ export default mergeConfig(
           'src/features/rapid/store.ts',
           'src/features/subscriptions/api.ts',
           'src/features/subscriptions/catalogView.ts',
+          'src/features/subscriptions/cleanupView.ts',
+          'src/features/subscriptions/components/ArchiveDialog.vue',
           'src/features/subscriptions/components/BatchBar.vue',
           'src/features/subscriptions/components/BatchRunDrawer.vue',
           'src/features/subscriptions/components/EditSubscription.vue',

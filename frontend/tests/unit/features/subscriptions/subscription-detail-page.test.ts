@@ -131,6 +131,12 @@ async function mountPage(url = '/admin/subscriptions/sub_1') {
           template:
             '<div v-if="open" data-test="refetch">{{ seasons.join(",") }}<button data-test="refetch-done" @click="$emit(\'done\', { job_id: \'job_r\', state: \'queued\', attempt_no: 1, revision: 1, created: true })" /></div>',
         },
+        ArchiveDialog: {
+          props: ['open', 'sub'],
+          emits: ['close', 'archived', 'cleaned', 'openJob'],
+          template:
+            "<div v-if=\"open\" data-test=\"archive\">{{ sub.lifecycle }}<button data-test=\"archive-done\" @click=\"$emit('archived', { ...sub, lifecycle: 'archived' }); $emit('close')\" /><button data-test=\"cleanup-done\" @click=\"$emit('cleaned', { job_id: 'job_c', state: 'queued', attempt_no: 1, revision: 1, created: true }); $emit('close')\" /><button data-test=\"archive-job\" @click=\"$emit('openJob', 'job_7')\" /></div>",
+        },
         EditSubscription: {
           props: ['sub', 'readOnly'],
           emits: ['dirty'],
@@ -414,6 +420,45 @@ describe('订阅详情页', () => {
     await v.find('[data-action="refetch"]').trigger('click')
     // TMDB 里有特别篇也不算（订阅没选特别篇）
     expect(v.find('[data-test="refetch"]').text()).toBe('1,2')
+  })
+
+  it('归档：顶部「归档」打开对话框；归档完提示；已归档的从提示条里「清理文件…」打开；清理按回执提示', async () => {
+    const w = await mountPage()
+    await w.find('[data-action="archive"]').trigger('click')
+    expect(w.find('[data-test="archive"]').text()).toBe('active')
+    await w.find('[data-test="archive-done"]').trigger('click')
+    await flushPromises()
+    expect(toast.success).toHaveBeenLastCalledWith('已归档：不再运行，以后新建同一部作品会恢复它')
+    expect(w.find('[data-test="archive"]').exists()).toBe(false)
+    w.unmount()
+    wrapper = null
+
+    cache.sub_1 = makeSubscription({ lifecycle: 'archived' })
+    const v = await mountPage()
+    await v.find('[data-action="cleanup"]').trigger('click')
+    expect(v.find('[data-test="archive"]').text()).toBe('archived')
+    await v.find('[data-test="archive-job"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.job).toBe('job_7')
+    expect(v.find('[data-test="archive"]').exists()).toBe(false)
+    await v.find('[data-action="cleanup"]').trigger('click')
+    await v.find('[data-test="cleanup-done"]').trigger('click')
+    await flushPromises()
+    const [message, opts] = toast.success.mock.calls.at(-1) ?? []
+    expect(message).toBe('清理：已受理，进了队列')
+    expect(opts.action.label).toBe('查看任务')
+  })
+
+  it('只读时归档和清理都点不了', async () => {
+    caps.subscriptionBackend = 'mediahelp'
+    const w = await mountPage()
+    expect(w.find('[data-action="archive"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-action="refetch"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+    wrapper = null
+    cache.sub_1 = makeSubscription({ lifecycle: 'archived' })
+    const v = await mountPage()
+    expect(v.find('[data-action="cleanup"]').attributes('disabled')).toBeDefined()
   })
 
   it('同一页换到另一个订阅：退订旧的、读新的季集', async () => {

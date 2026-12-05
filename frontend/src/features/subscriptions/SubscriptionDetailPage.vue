@@ -27,6 +27,7 @@ import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import type { CatalogSeasonSummary, ReceiptView, SubscriptionItemView } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 import { useSubscriptionsApi } from './api'
+import ArchiveDialog from './components/ArchiveDialog.vue'
 import EditSubscription from './components/EditSubscription.vue'
 import EpisodeMatrix from './components/EpisodeMatrix.vue'
 import ManualSources from './components/ManualSources.vue'
@@ -179,6 +180,19 @@ function onRefetched(receipt: ReceiptView): void {
 }
 function openJobFromRefetch(jobId: string): void {
   refetchOpen.value = false
+  openJob(jobId)
+}
+
+// ---- 归档和清理 ----
+const archiveOpen = ref(false)
+function onArchived(): void {
+  toast.success('已归档：不再运行，以后新建同一部作品会恢复它')
+}
+function onCleaned(receipt: ReceiptView): void {
+  toastReceipt(toast, '清理', 'run', receipt, openJob)
+}
+function openJobFromArchive(jobId: string): void {
+  archiveOpen.value = false
   openJob(jobId)
 }
 
@@ -361,6 +375,15 @@ onBeforeUnmount(() => {
         </p>
         <p v-if="archived" class="subs-note" data-test="archived" role="status">
           <Icon name="alert" :size="15" />这个订阅已归档，不再运行。在列表里新建同一部作品会恢复它。
+          <button
+            type="button"
+            class="m-btn m-btn-sm m-btn-ghost"
+            data-action="cleanup"
+            :disabled="readOnly"
+            @click="archiveOpen = true"
+          >
+            清理文件…
+          </button>
         </p>
 
         <SubscriptionHero :sub="sub" :now="now" :binding-label="bindingLabel" @open-job="openJob">
@@ -418,6 +441,15 @@ onBeforeUnmount(() => {
               @click="act('resume')"
             >
               <Icon name="play" :size="14" />恢复
+            </button>
+            <button
+              type="button"
+              class="m-btn m-btn-sm m-btn-ghost subs-archive"
+              data-action="archive"
+              :disabled="readOnly || busy !== null"
+              @click="archiveOpen = true"
+            >
+              <Icon name="folder" :size="14" />归档
             </button>
           </template>
         </SubscriptionHero>
@@ -554,6 +586,15 @@ onBeforeUnmount(() => {
         </section>
       </template>
     </div>
+    <ArchiveDialog
+      v-if="sub"
+      :open="archiveOpen"
+      :sub="sub"
+      @close="archiveOpen = false"
+      @archived="onArchived"
+      @cleaned="onCleaned"
+      @open-job="openJobFromArchive"
+    />
     <RefetchDialog
       v-if="sub && !archived"
       :open="refetchOpen"
