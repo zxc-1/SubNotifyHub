@@ -1,7 +1,9 @@
 import { test, expect } from '@playwright/test'
 import { authAndMock, buttonsCoveredByToastClose, waitForEnterTransition } from './helpers'
 import { mockNativeMedia } from './media-helpers'
+import { mockSubscriptions } from './subscription-helpers'
 import { makeJob } from '../fixtures/media/jobs'
+import { makeItem, makeMovieSubscription, makeSubscription } from '../fixtures/media/subscriptions'
 
 test.describe('mobile viewport smoke', () => {
   test('TopBar mobile drawer opens, navigates, and closes overlay', async ({ page }) => {
@@ -438,5 +440,34 @@ test.describe('task center on phones', () => {
     await drawer.locator('[data-job-action="cancel"]').click()
     await page.locator('.modal').getByRole('button', { name: '取消任务' }).click()
     await expect.poll(() => mock.writes.map((w) => w.path)).toEqual(['/jobs/job_c/cancel'])
+  })
+})
+
+test.describe('subscriptions on phones', () => {
+  test('订阅列表、详情和编辑在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
+    await authAndMock(page)
+    await mockNativeMedia(page)
+    await mockSubscriptions(page, {
+      subs: [makeSubscription(), makeMovieSubscription()],
+      items: { sub_1: [makeItem(), makeItem({ episode: 2 })] },
+    })
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/subscriptions', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-subscription]')).toHaveCount(2)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.locator('[data-subscription="sub_1"]').click()
+    await expect(page.locator('h1.sh-title')).toHaveText('绝命毒师')
+    await expect(page.locator('[data-cell="1-1"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await page.setViewportSize(ULTRA_NARROW)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.locator('[data-tab="edit"]').click()
+    await expect(page.locator('[data-field="display_name"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
   })
 })
