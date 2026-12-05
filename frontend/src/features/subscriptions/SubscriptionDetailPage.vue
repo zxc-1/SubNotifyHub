@@ -84,6 +84,19 @@ function setTab(next: Tab): void {
   void router.replace({ query })
 }
 
+// 窄屏上 tab 栏放不下时横向滑（subscriptions.css），当前 tab 要整个露出来（同 MediaShell 的模块 tab）
+const tabsRef = ref<HTMLElement | null>(null)
+function revealActiveTab(): void {
+  const nav = tabsRef.value
+  const cur = nav?.querySelector<HTMLElement>('[aria-selected="true"]')
+  if (!nav || !cur || nav.scrollWidth <= nav.clientWidth) return
+  const n = nav.getBoundingClientRect()
+  const c = cur.getBoundingClientRect()
+  if (c.right > n.right) nav.scrollLeft += c.right - n.right + 12
+  else if (c.left < n.left) nav.scrollLeft -= n.left - c.left + 12
+}
+watch([tabsRef, tab], revealActiveTab, { flush: 'post' })
+
 const selectedJob = computed(() => {
   const value = route.query.job
   return typeof value === 'string' && value ? value : null
@@ -461,7 +474,7 @@ onBeforeUnmount(() => {
           @dismiss="store.dismissIntent(pendingAction, id)"
         />
 
-        <nav class="m-seg subs-tabs" role="tablist" aria-label="订阅详情">
+        <nav ref="tabsRef" class="m-seg subs-tabs" role="tablist" aria-label="订阅详情">
           <button
             type="button"
             role="tab"

@@ -89,6 +89,17 @@
 }
 .subs-tabs {
   margin: 4px 0 14px;
+  /* 窄屏放不下时在栏里横向滑，文字不折行（320 宽下五个 tab 曾挤成两行字） */
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.subs-tabs::-webkit-scrollbar {
+  display: none;
+}
+.subs-tabs > button {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .subs-panel {
   padding: 16px 18px;

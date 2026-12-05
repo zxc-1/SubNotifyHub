@@ -462,6 +462,23 @@ function retryText(at: string | null): string | null {
 }
 .sp-filters {
   align-self: flex-start;
+  /* 放不下时在栏里横向滑，文字不折行（390 宽下曾挤成「全/部」「待确/认」） */
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sp-filters::-webkit-scrollbar {
+  display: none;
+}
+.sp-filters > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@media (max-width: 768px) {
+  /* 390 宽下五个筛选一行放下 */
+  .sp-filters.m-seg.m-seg.is-sm > button {
+    padding: 0 9px;
+  }
 }
 .sp-count {
   margin-left: 6px;

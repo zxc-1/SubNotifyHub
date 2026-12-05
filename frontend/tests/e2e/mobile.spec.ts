@@ -3,7 +3,13 @@ import { authAndMock, buttonsCoveredByToastClose, waitForEnterTransition } from 
 import { mockNativeMedia } from './media-helpers'
 import { mockSubscriptions } from './subscription-helpers'
 import { makeJob } from '../fixtures/media/jobs'
-import { makeItem, makeMovieSubscription, makeSubscription } from '../fixtures/media/subscriptions'
+import {
+  makeCandidate,
+  makeItem,
+  makeMovieSubscription,
+  makeSearchSummary,
+  makeSubscription,
+} from '../fixtures/media/subscriptions'
 
 test.describe('mobile viewport smoke', () => {
   test('TopBar mobile drawer opens, navigates, and closes overlay', async ({ page }) => {
@@ -470,4 +476,85 @@ test.describe('subscriptions on phones', () => {
     await expect(page.locator('[data-field="display_name"]')).toBeVisible()
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
   })
+
+  // 详情的五个 tab、搜索预览的候选筛选曾经在窄屏上挤到折字（「全/部」「待确/认」）：
+  // 文字不折，放不下就在栏里横向滑，当前 tab 完整露出
+  for (const size of [{ width: 390, height: 844 }, ULTRA_NARROW]) {
+    test(`${size.width} 宽下详情 tab 和候选筛选不折字，当前 tab 完整露出`, async ({ page }) => {
+      await authAndMock(page)
+      await mockNativeMedia(page)
+      await mockSubscriptions(page, { subs: [makeSubscription()], items: { sub_1: [makeItem()] } })
+      await page.route('**/api/media/search-results/**', (route) => {
+        const candidates = new URL(route.request().url()).pathname.endsWith('/candidates')
+        const data = candidates
+          ? { items: [makeCandidate()], next_cursor: null, total: null }
+          : makeSearchSummary({ counts: { accepted: 1, rejected: 1, review: 1 } })
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data }),
+        })
+      })
+      await page.setViewportSize(size)
+
+      await page.goto('/admin/subscriptions/sub_1?tab=search&search=job_s', {
+        waitUntil: 'domcontentloaded',
+      })
+      await expect(page.locator('[data-decision="unavailable"]')).toBeVisible()
+      expect(await wrappedLabels(page, '.subs-tabs [role="tab"], [data-decision]')).toEqual([])
+      expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1)
+      // 常见的 390 宽手机上五个筛选一眼看全，不用滑
+      if (size.width >= 390) {
+        expect(
+          await page.locator('.sp-filters').evaluate((el) => el.scrollWidth - el.clientWidth),
+        ).toBeLessThanOrEqual(1)
+      }
+
+      await page.goto('/admin/subscriptions/sub_1?tab=edit', { waitUntil: 'domcontentloaded' })
+      await expect(page.locator('[data-tab="edit"]')).toHaveAttribute('aria-selected', 'true')
+      await expect
+        .poll(() => clipWithin(page, '.subs-tabs', '[aria-selected="true"]'), { timeout: 5_000 })
+        .toBeLessThanOrEqual(1)
+      expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1)
+    })
+  }
 })
+
+/** 哪些按钮的文字折成了不止一行（按第一段文字的行框数） */
+async function wrappedLabels(
+  page: import('@playwright/test').Page,
+  selector: string,
+): Promise<string[]> {
+  return page.evaluate((sel) => {
+    const wrapped: string[] = []
+    for (const el of document.querySelectorAll(sel)) {
+      const text = [...el.childNodes].find(
+        (n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '',
+      )
+      if (!text) continue
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      if (range.getClientRects().length > 1) wrapped.push((text.textContent ?? '').trim())
+    }
+    return wrapped
+  }, selector)
+}
+
+/** 栏里某一项被栏边裁掉多少像素 */
+async function clipWithin(
+  page: import('@playwright/test').Page,
+  navSelector: string,
+  itemSelector: string,
+): Promise<number> {
+  return page.evaluate(
+    ([navSel, itemSel]) => {
+      const nav = document.querySelector(navSel)
+      const cur = nav?.querySelector(itemSel)
+      if (!nav || !cur) return Number.POSITIVE_INFINITY
+      const n = nav.getBoundingClientRect()
+      const c = cur.getBoundingClientRect()
+      return Math.max(0, n.left - c.left, c.right - n.right)
+    },
+    [navSelector, itemSelector] as const,
+  )
+}
