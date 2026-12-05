@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+from .tmdb_lists import TMDB_LISTS
 from .utils import canonical_list_url
 
 
@@ -29,6 +30,8 @@ def get_builtin_lists() -> List[Dict[str, str]]:
         {"key": "show_global_best_weekly", "title": "一周国外口碑综艺榜"},
         {"key": "movie_top250", "title": "豆瓣电影 Top250"},
         {"key": "book_top250", "title": "豆瓣读书 Top250"},
+        # TMDB charts follow the same subscription rules; their items already carry a TMDB identity.
+        *({"key": key, "title": title} for key, (_path, _media, title, _page) in TMDB_LISTS.items()),
     ]
 
     out: List[Dict[str, str]] = []

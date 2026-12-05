@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Optional, Tuple
 
 from application.recent_entries import RecentEntriesConfig, RecentEntriesStore
+from application.usecases.subscription_entrypoints import native_selected, set_legacy_subscription_backend
 from core.admin_auth import (
     hash_password,
     load_admin_credentials,
@@ -688,6 +689,13 @@ def _bind_mediahelp_auth_state(*, ctx: AppContext) -> None:
         )
 
 
+def _register_legacy_subscription_backend() -> None:
+    """Entry points reach MediaHelp subscriptions through the registered compatibility backend."""
+    from forward_bridge.legacy_subscription_backend import LegacySubscriptionBackend
+
+    set_legacy_subscription_backend(LegacySubscriptionBackend())
+
+
 def build_context_and_expose(
     *,
     app: Any,
@@ -738,7 +746,9 @@ def build_context_and_expose(
         webhook_outbox_shadow=webhook_outbox_shadow,
     )
 
-    _bind_mediahelp_auth_state(ctx=ctx)
+    if not native_selected(settings):
+        _bind_mediahelp_auth_state(ctx=ctx)
+    _register_legacy_subscription_backend()
 
     expose_ctx(app, ctx)
     return ctx

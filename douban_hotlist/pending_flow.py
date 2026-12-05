@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import contextmanager
+import sqlite3
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
@@ -11,17 +12,19 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
 
-from forward_bridge.mediahelp_instance import assert_mediahelp_target_current, mediahelp_instance_key, mediahelp_target
+from application.usecases.subscription_entrypoints import native_selected
+from forward_bridge.mediahelp_instance import assert_mediahelp_target_current, mediahelp_target
 from forward_bridge.subscription_coordination import coordination_guard
 from forward_bridge.subscription_identity import SubscriptionStateUnavailable
 from tg_bot.storage import db
 
-from . import pending_store, store
+from . import automation, pending_store, store, store_automation_ops
 from .evaluation import evaluate_item, evaluate_rules
-from .instance_state import pending_attempts
+from .instance_state import pending_attempts, subscription_instance_key
 from .models import HotlistItem
 from .rules import auto_state_pref, read_auto_rules, read_top_n
 from .store_shared import biz
+from .subscription_executor import NativePermit, reconcile_native, use_native_permit
 
 Resolver = Callable[..., Awaitable[tuple[bool, str]]]
 
@@ -35,6 +38,7 @@ class StatusRound:
     run_id: str = field(default_factory=lambda: uuid4().hex)
     counts: dict[str, int] = field(default_factory=lambda: {key: 0 for key in pending_store.COUNTERS})
     reason: str = ""
+    started_ts: float = field(default_factory=lambda: pending_store._now())
 
 
 _status_round: ContextVar[StatusRound | None] = ContextVar("hotlist_status_round", default=None)
@@ -72,6 +76,20 @@ def publish_status_round(round_state):
         )
     except (store.SubscriptionConflictError, store.SubscriptionNotFoundError):
         return
+    _record_history(round_state)
+
+
+def _record_history(round_state):
+    run = {**round_state.counts, "run_id": round_state.run_id, "chat_id": round_state.chat_id, "list_key": round_state.list_key}
+    run.update(source=round_state.source, reason=round_state.reason, started_ts=round_state.started_ts, completed_ts=pending_store._now())
+    try:
+        store_automation_ops.record_run(run)
+    except sqlite3.Error as exc:
+        biz.warn(
+            "热榜运行历史写入失败：本轮结果已保存在订阅状态里，历史列表缺这一轮。建议检查数据库是否可写。",
+            list_key=round_state.list_key,
+            原因=type(exc).__name__,
+        )
 
 
 @contextmanager
@@ -182,7 +200,30 @@ async def _resolve(item, sub, *, manual, resolver, source_value, expected_item, 
             target=subscription_mutation_target(media_type, tmdb_id),
         )
 
-    with observe_subscription_mutations(authorize, read_only=read_only) as observation:
+    if native_selected():
+
+        def reserve(target, replay_matches):
+            return pending_store.reserve_pending(
+                chat_id=sub["chat_id"],
+                list_key=sub["list_key"],
+                subject_id=item.subject_id,
+                expected_generation=sub["generation"],
+                expected_version=sub["rules_version"],
+                manual=manual,
+                action="ensure",
+                media_type=target["media_type"],
+                tmdb_id=target["tmdb_id"],
+                expected_item=expected_item,
+                target=target,
+                replay_matches=replay_matches,
+            )
+
+        permit = NativePermit(sub["chat_id"], sub["list_key"], item.subject_id, sub["generation"], sub["rules_version"], reserve)
+        observation_context = use_native_permit(permit)
+    else:
+        observation_context = observe_subscription_mutations(authorize, read_only=read_only)
+
+    with observation_context as observation:
         try:
             ok, reason = await resolver(
                 item.subject_id,
@@ -223,6 +264,8 @@ def _resolution_result(sub, *, ok, reason, submitted, finish):
         )
     if reason == "already_subscribed":
         return finish("already_subscribed", reason, terminal=True)
+    if reason == automation.BLACKLISTED:
+        return finish("rule_rejected", reason, terminal=True)
     return finish(
         "created_fail" if submitted else "metadata_pending", reason or "unresolved", metadata_attempt=not submitted, rules_version=sub["rules_version"]
     )
@@ -243,7 +286,7 @@ def _defer_retry(sub, row, *, subject_id, decision, respect_retry):
     waiting = (
         respect_retry
         and unchanged
-        and row.get("instance_key", mediahelp_instance_key()) == mediahelp_instance_key()
+        and row.get("instance_key", subscription_instance_key()) == subscription_instance_key()
         and row.get("reason") not in ("paused", "global_auto_off", "auto_off")
         and not legacy_exhaustion
         and (retry is None or float(retry) > pending_store._now())
@@ -256,55 +299,105 @@ def _defer_retry(sub, row, *, subject_id, decision, respect_retry):
     return waiting and attempts > 0 and decision.status != "reject"
 
 
-async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver, manual, source_value, respect_retry):
-    finish = partial(_finish, chat_id, list_key, subject_id, generation)
-    for _ in range(4):
-        sub, row = _load_row(chat_id, list_key, subject_id, generation)
-        precheck = _precheck(sub, row, subject_id=subject_id, manual=manual, finish=finish)
-        if precheck is not None:
-            return precheck
-        item = HotlistItem(**row["item"])
-        item.rank = row.get("admitted_rank")
-        known = evaluate_rules(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
-        if _defer_retry(sub, row, subject_id=subject_id, decision=known, respect_retry=respect_retry):
-            return {"category": "", "reason": "backoff"}
-        read_only = pending_store.creation_budget_exhausted(chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation)
-        if read_only and known.status != "reject":
-            from forward_bridge.subscription_workflow import reconcile_subscription_target
+_REEVALUATE = object()
 
-            permit = pending_store.reconciliation_permit(chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation)
-            ok, reason = await reconcile_subscription_target(permit)
-            assert_mediahelp_target_current()
-            return _resolution_result(sub, ok=ok, reason=reason, submitted=0, finish=finish)
+
+async def _reconcile_exhausted(sub, *, chat_id, list_key, subject_id, generation, finish):
+    from forward_bridge.subscription_workflow import reconcile_subscription_target
+
+    permit = pending_store.reconciliation_permit(chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation)
+    if native_selected():
+        ok, reason = await reconcile_native(permit, chat_id)
+    else:
+        ok, reason = await reconcile_subscription_target(permit)
+        assert_mediahelp_target_current()
+    return _resolution_result(sub, ok=ok, reason=reason, submitted=0, finish=finish)
+
+
+async def _prepare_attempt(*, chat_id, list_key, subject_id, generation, manual, respect_retry, finish):
+    """Return (early_result, None) or (None, (sub, row, item, read_only)) for the next evaluation."""
+    sub, row = _load_row(chat_id, list_key, subject_id, generation)
+    precheck = _precheck(sub, row, subject_id=subject_id, manual=manual, finish=finish)
+    if precheck is not None:
+        return precheck, None
+    item = HotlistItem(**row["item"])
+    item.rank = row.get("admitted_rank")
+    known = evaluate_rules(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
+    if _defer_retry(sub, row, subject_id=subject_id, decision=known, respect_retry=respect_retry):
+        return {"category": "", "reason": "backoff"}, None
+    read_only = pending_store.creation_budget_exhausted(chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation)
+    if read_only and known.status != "reject":
+        return await _reconcile_exhausted(sub, chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation, finish=finish), None
+    return None, (sub, row, item, read_only)
+
+
+async def _evaluate_attempt(sub, row, item, *, read_only, finish):
+    """Return (result_or_REEVALUATE, None) or (None, metadata) when the item may be submitted."""
+    try:
+        decision, meta = await evaluate_item(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
+    except Exception as exc:
+        return finish("metadata_pending", f"metadata:{type(exc).__name__}", metadata_attempt=True, rules_version=sub["rules_version"]), None
+    current, current_row = _load_row(sub["chat_id"], sub["list_key"], item.subject_id, sub["generation"])
+    if not current:
+        return {"category": "", "reason": "subscription_changed"}, None
+    if current["rules_version"] != sub["rules_version"] or (current_row and current_row["item"] != row["item"]):
+        return _REEVALUATE, None
+    if decision.status == "reject":
         try:
-            decision, meta = await evaluate_item(item, rules=read_auto_rules(sub["filters"]), fallback_top_n=read_top_n(sub["filters"]))
-        except Exception as exc:
-            return finish("metadata_pending", f"metadata:{type(exc).__name__}", metadata_attempt=True, rules_version=sub["rules_version"])
-        current, _row = _load_row(chat_id, list_key, subject_id, generation)
-        if not current:
-            return {"category": "", "reason": "subscription_changed"}
-        if current["rules_version"] != sub["rules_version"] or (_row and _row["item"] != row["item"]):
-            continue
-        if decision.status == "reject":
-            try:
-                return finish("rule_rejected", ",".join(decision.reasons), terminal=True, rules_version=sub["rules_version"], expected_item=row["item"])
-            except store.SubscriptionConflictError:
-                continue
-        if decision.status == "defer":
-            return finish(
-                "metadata_pending",
-                "create_budget_exhausted" if read_only else ",".join(decision.reasons),
-                metadata_attempt=True,
-                rules_version=sub["rules_version"],
-            )
-        _apply_metadata(item, meta)
+            return finish("rule_rejected", ",".join(decision.reasons), terminal=True, rules_version=sub["rules_version"], expected_item=row["item"]), None
+        except store.SubscriptionConflictError:
+            return _REEVALUATE, None
+    if decision.status == "defer":
+        reason = "create_budget_exhausted" if read_only else ",".join(decision.reasons)
+        return finish("metadata_pending", reason, metadata_attempt=True, rules_version=sub["rules_version"]), None
+    return None, meta
+
+
+def _defer_to_next_round(sub, subject_id):
+    # Due again immediately: the cap delays the item without counting a failed attempt.
+    pending_store.update_pending(
+        chat_id=sub["chat_id"],
+        list_key=sub["list_key"],
+        subject_id=subject_id,
+        patch={"reason": automation.ROUND_LIMIT, "next_retry_ts": pending_store._now()},
+        expected_generation=sub["generation"],
+    )
+    _record_round_result("metadata_pending", automation.ROUND_LIMIT)
+    return {"category": "", "reason": automation.ROUND_LIMIT}
+
+
+async def _submit_attempt(sub, row, item, meta, *, manual, resolver, source_value, read_only, finish):
+    _apply_metadata(item, meta)
+    with automation.creation_slot(manual=manual) as record:
+        if record is None:
+            return _defer_to_next_round(sub, item.subject_id)
         ok, reason, submitted = await _resolve(
             item, sub, manual=manual, resolver=resolver, source_value=source_value, expected_item=row["item"], read_only=read_only
         )
+        record(bool(submitted))
+    if not native_selected():
         assert_mediahelp_target_current()
-        if reason == "reevaluate":
-            continue
-        return _resolution_result(sub, ok=ok, reason=reason, submitted=submitted, finish=finish)
+    if reason == "reevaluate":
+        return _REEVALUATE
+    return _resolution_result(sub, ok=ok, reason=reason, submitted=submitted, finish=finish)
+
+
+async def _consume_locked(*, chat_id, list_key, subject_id, generation, resolver, manual, source_value, respect_retry):
+    finish = partial(_finish, chat_id, list_key, subject_id, generation)
+    for _ in range(4):
+        early, prepared = await _prepare_attempt(
+            chat_id=chat_id, list_key=list_key, subject_id=subject_id, generation=generation, manual=manual, respect_retry=respect_retry, finish=finish
+        )
+        if early is not None:
+            return early
+        sub, row, item, read_only = prepared
+        result, meta = await _evaluate_attempt(sub, row, item, read_only=read_only, finish=finish)
+        if result is None:
+            result = await _submit_attempt(
+                sub, row, item, meta, manual=manual, resolver=resolver, source_value=source_value, read_only=read_only, finish=finish
+            )
+        if result is not _REEVALUATE:
+            return result
     return _finish(chat_id, list_key, subject_id, generation, "metadata_pending", "reevaluate")
 
 
@@ -321,7 +414,7 @@ async def consume_pending(
 ) -> dict[str, Any]:
     try:
         async with subscription_guard("hotlist_pending", f"{chat_id}:{list_key}:{generation}:{subject_id}"):
-            with mediahelp_target():
+            with nullcontext() if native_selected() else mediahelp_target():
                 return await _consume_locked(
                     chat_id=chat_id,
                     list_key=list_key,

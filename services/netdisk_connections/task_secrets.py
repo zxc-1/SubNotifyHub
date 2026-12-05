@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from inspect import Parameter, signature
@@ -20,6 +21,12 @@ from services.netdisk_rapid.provider_registry import connection_provider_id
 @dataclass(frozen=True, slots=True)
 class ShareAccessSecret:
     password: str | None = field(default=None, repr=False)
+    scope_root_ref: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        scope = self.scope_root_ref
+        if scope is not None and (not isinstance(scope, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", scope) or scope.casefold() in {"root", "0"}):
+            raise NetdiskRapidError("NATIVE_LOCATOR_INVALID", "invalid share directory scope")
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +165,10 @@ class TaskSecretService:
         return f"netdisk-task-secret-{uuid.uuid4().hex}"
 
     def _payload(self, secret: ShareAccessSecret) -> dict[str, object]:
-        return {"share_password": secret.password}
+        payload: dict[str, object] = {"share_password": secret.password}
+        if secret.scope_root_ref is not None:
+            payload["scope_root_ref"] = secret.scope_root_ref
+        return payload
 
     async def put(
         self,
@@ -194,7 +204,7 @@ class TaskSecretService:
         if record.expires_at <= now:
             raise NetdiskRapidError("TASK_SECRET_EXPIRED", "task secret lease has expired")
         payload = await self._decrypt(record)
-        yield ShareAccessSecret(password=self._normalize_password(payload.get("share_password")))
+        yield ShareAccessSecret(password=self._normalize_password(payload.get("share_password")), scope_root_ref=payload.get("scope_root_ref"))
 
     async def renew(
         self,
@@ -273,6 +283,11 @@ class TaskSecretService:
         expires_at: datetime,
     ) -> TaskSecretReplacement:
         await self._initialize_cipher()
+        previous = await self.store.get_task_secret_by_owner(owner_type="task", owner_id=str(task_id).strip(), provider_id=str(provider_id).strip())
+        if previous is not None and provider_id == "aliyun" and secret.scope_root_ref is None:
+            current_scope = (await self._decrypt(previous)).get("scope_root_ref")
+            if current_scope is not None:
+                secret = replace(secret, scope_root_ref=current_scope)
         record = self._record_for(
             secret_ref=self._secret_ref(),
             owner_type="task",
@@ -280,11 +295,6 @@ class TaskSecretService:
             provider_id=provider_id,
             secret=secret,
             expires_at=expires_at,
-        )
-        previous = await self.store.get_task_secret_by_owner(
-            owner_type=record.owner_type,
-            owner_id=record.owner_id,
-            provider_id=record.provider_id,
         )
         return TaskSecretReplacement(record=record, previous=previous)
 

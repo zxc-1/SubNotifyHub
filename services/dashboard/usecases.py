@@ -6,6 +6,7 @@ from importlib import import_module
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Set
 
+from application.usecases.subscription_entrypoints import native_selected, native_status
 from core.logging.best_effort import best_effort_log
 from core.time_utils import parse_iso_datetime_utc, utc_now
 from integrations.emby.client import EmbyClient, EmbyConfig
@@ -172,10 +173,22 @@ class DashboardUsecase:
         ui_emby = _to_ui(emby)
         ui_tg = {**_to_ui(tg), "mode": tg_mode}
         ui_115 = _to_ui(c115, not_configured_label="未配置")
-        ui_mh = _to_ui(mh)
+        selected_native = native_selected(s)
+        ui_mh = _to_ui({} if selected_native else mh)
+        services = {"emby": ui_emby, "telegram": ui_tg, "cloud115": ui_115, "mediahelp": ui_mh}
+        if selected_native:
+            observed = native_status()
+            services["media_runtime"] = _to_ui(
+                {
+                    "configured": True,
+                    "ok": observed["ready"],
+                    "error": observed["reason"],
+                    "backend_instance_id": observed["backend_instance_id"],
+                }
+            )
 
         # Degrade if configured but offline/unknown
-        for name, ui in [("emby", ui_emby), ("telegram", ui_tg), ("cloud115", ui_115), ("mediahelp", ui_mh)]:
+        for name, ui in services.items():
             try:
                 if bool(ui.get("configured")) and str(ui.get("status")) != "online":
                     degraded.add(name)
@@ -183,12 +196,7 @@ class DashboardUsecase:
                 continue
 
         result = DashboardServicesResult(
-            services={
-                "emby": ui_emby,
-                "telegram": ui_tg,
-                "cloud115": ui_115,
-                "mediahelp": ui_mh,
-            },
+            services=services,
             updated_at=(health or {}).get("updated_at") if isinstance(health, dict) else None,
             partial=bool(degraded),
             degraded_components=sorted(degraded),

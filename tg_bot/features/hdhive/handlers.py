@@ -6,10 +6,13 @@ import asyncio
 import uuid
 from collections.abc import Callable
 from enum import StrEnum
+from html import escape
 from importlib import import_module
 from types import ModuleType
 
+from application.usecases.subscription_entrypoints import get_native_subscription_backend, library_actor, native_selected
 from core.logging import get_biz_logger
+from domain.media_workflows.errors import MediaWorkflowError
 from ports.tg_bot_api import tg_edit_message_kb, tg_send_message, tg_send_message_ret
 from tg_bot.common.session_manager import SESSION_MANAGER
 from tg_bot.common.url_patterns import is_hdhive_url
@@ -145,6 +148,47 @@ async def _render_hdhive_main_menu(
         await tg_send_message(chat_id, text, reply_markup=kb)
 
 
+def native_manual_resource():
+    backend = get_native_subscription_backend()
+    service = getattr(backend, "manual_resources", None)
+    if service is None:
+        raise MediaWorkflowError("MEDIA_RUNTIME_UNAVAILABLE", "原生 HDHive 手工资源服务不可用")
+    return service
+
+
+async def _native_quote(*, chat_id: int, user_id: int, url: str, edit_message_id: int | None) -> HDHiveHandleStatus:
+    try:
+        result = await native_manual_resource().preview(library_actor("tg", str(user_id)), chat_id=chat_id, url=url)
+    except MediaWorkflowError as exc:
+        tips = {
+            "HDHIVE_MEDIA_ID_REQUIRED": "此影片页面缺少可核验的 TMDB 身份，请发送具体的 HDHive 资源链接。",
+            "SEARCH_PROTOCOL_UNVERIFIED": "当前 HDHive OpenAPI 主机尚未核验。",
+            "SEARCH_AUTH_REQUIRED": "请在管理端核对 HDHive 的 OAuth 授权。",
+        }
+        text = f"⚠️ {tips.get(exc.code, '暂时无法读取 HDHive 资源。')}（{exc.code}）"
+        markup = None
+        status = HDHiveHandleStatus.FAILURE
+    else:
+        prefix = str(import_module("tg_bot.callbacks.prefixes").CBPrefix.HDHIVE)
+        items = result["items"][:8]
+        text = "请选择一个 HDHive 资源。每次确认只授权所选资源及显示的积分上限。"
+        buttons = []
+        for item in items:
+            cost = item["cost"]
+            label = "取得已有链接" if item["access_state"] == "ready" else f"确认解锁（上限 {cost} 积分）"
+            title = escape(item["title"][:48])
+            buttons.append([{"text": f"{label} · {title}", "callback_data": f"{prefix}native-confirm:{item['quote_ref']}"}])
+        if any(item["cost"] == 0 and item["access_state"] == "locked" for item in items):
+            text += "\n0 积分的操作仍可能占用免费解锁次数。"
+        markup = {"inline_keyboard": buttons}
+        status = HDHiveHandleStatus.ACTION_REQUIRED
+    if edit_message_id:
+        await tg_edit_message_kb(chat_id, edit_message_id, text, reply_markup=markup)
+    else:
+        await tg_send_message(chat_id, text, reply_markup=markup)
+    return status
+
+
 async def handle_hdhive_link_result(
     *,
     chat_id: int,
@@ -153,6 +197,9 @@ async def handle_hdhive_link_result(
     url: str,
     edit_message_id: int | None = None,
 ) -> HDHiveHandleStatus:
+    if native_selected():
+        return await _native_quote(chat_id=chat_id, user_id=user_id, url=url, edit_message_id=edit_message_id)
+
     service = _service_module()
     views = _views_module()
     if not have_credentials():

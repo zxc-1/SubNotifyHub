@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
 
 from domain.netdisk_connections.enums import RouteMode
+
+
+def scoped_source_identity(identity: str, scope_root_ref: str | None) -> str:
+    if scope_root_ref is None:
+        return identity
+    return f"{identity}:scope:{sha256(scope_root_ref.encode()).hexdigest()}"
 
 
 @dataclass(frozen=True, slots=True)

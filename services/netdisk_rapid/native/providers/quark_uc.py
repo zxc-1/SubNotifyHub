@@ -18,6 +18,7 @@ from services.netdisk_rapid.models import (
     HashBundle,
     RapidShareEntry,
     RapidShareListing,
+    RapidSharePage,
     TemporaryResourceRecord,
     TransferTaskRecord,
 )
@@ -118,6 +119,28 @@ class _QuarkUcNativeSourceProvider:
             tuple(RapidShareEntry(item.name, item.size, item.is_dir, item.fid) for item in ordered),
             len(ordered),
         )
+
+    async def iter_share_pages(
+        self,
+        share: DetectedShare,
+        *,
+        parent_ref: str | None,
+        access_secret: ShareAccessSecret | None,
+    ) -> AsyncIterator[RapidSharePage]:
+        self._validate_share(share)
+        parent = _parent_ref(parent_ref)
+        async with self._cookie_lease(None) as cookie:
+            session = await self.client.open_share(share.share_id, _password(access_secret), cookie)
+            page = 1
+            while True:
+                entries, next_page = await self.client.list_entries_page(session, parent, cookie, page=page)
+                yield RapidSharePage(
+                    tuple(RapidShareEntry(item.name, item.size, item.is_dir, item.fid) for item in entries),
+                    str(next_page) if next_page is not None else None,
+                )
+                if next_page is None:
+                    return
+                page = next_page
 
     async def preview_selection(
         self,

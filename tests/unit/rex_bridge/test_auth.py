@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import json
@@ -9,13 +10,104 @@ from fastapi import HTTPException
 
 import forward_bridge.config as forward_config
 import rex_bridge.auth as auth
+import rex_bridge.service as service_module
 from core.cache import persist_cache
 from core.storage.blob_store import AsyncMemoryKVStore, AsyncSQLiteKVStore
 from rex_bridge.auth import RexBinding, RexSessions
+from rex_bridge.main import build_rex_app
+from rex_bridge.service import RexService
 
 
 def session_key(token):
     return "rex:session:v1:" + hashlib.sha256(token.encode()).hexdigest()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("initial_native", [False, True])
+async def test_rex_lifespan_preserves_same_backend_sessions_and_starts_new_generation_after_cutover(tmp_path, monkeypatch, initial_native):
+    path = tmp_path / "session-generations.db"
+    monkeypatch.setattr(persist_cache, "_db_path", lambda: str(path))
+    monkeypatch.setattr(persist_cache, "get_settings", lambda: SimpleNamespace(KV_CACHE_MAX_BYTES=8192))
+    selected = initial_native
+    monkeypatch.setattr(service_module, "native_selected", lambda: selected)
+    original = (
+        RexBinding("fixture", "native:example", backend="native", session_version="revision") if selected else RexBinding("fixture", "http://mediahelp.test")
+    )
+
+    def build():
+        sessions = RexSessions(lambda: AsyncSQLiteKVStore(strict=True))
+        return build_rex_app(service=RexService(sessions, binding=lambda: original, runtime_username=lambda: original.username))
+
+    try:
+        app = build()
+        async with app.router.lifespan_context(app):
+            token = await app.state.rex_service.sessions.issue(original, ttl_sec=60)
+        persist_cache.close_cache_db()
+        app = build()
+        async with app.router.lifespan_context(app):
+            assert await app.state.rex_service.authenticate("Bearer " + token) == original
+        selected = not initial_native
+        app = build()
+        async with app.router.lifespan_context(app):
+            pass
+        persist_cache.close_cache_db()
+        selected = initial_native
+        app = build()
+        async with app.router.lifespan_context(app):
+            with pytest.raises(HTTPException) as prior:
+                await app.state.rex_service.authenticate("Bearer " + token)
+            assert prior.value.status_code == 401
+            fresh = await app.state.rex_service.sessions.issue(original, ttl_sec=60)
+            assert await app.state.rex_service.authenticate("Bearer " + fresh) == original
+    finally:
+        persist_cache.close_cache_db()
+
+
+@pytest.mark.asyncio
+async def test_rex_lifespan_retries_backend_activation_after_storage_recovers(monkeypatch):
+    kv = AsyncMemoryKVStore()
+    available = False
+    read = kv.get_json
+
+    async def read_when_available(key):
+        if not available:
+            raise OSError("fixture store unavailable")
+        return await read(key)
+
+    monkeypatch.setattr(kv, "get_json", read_when_available)
+    monkeypatch.setattr(service_module, "native_selected", lambda: True)
+    native = RexBinding("fixture", "native:example", backend="native", session_version="revision")
+    services = [RexService(RexSessions(lambda: kv), binding=lambda: native) for _ in range(3)]
+    app = build_rex_app(service=services[0])
+    async with app.router.lifespan_context(app):
+        with pytest.raises(HTTPException) as unavailable:
+            await services[0].authenticate("Bearer " + "x" * 43)
+        assert unavailable.value.status_code == 503
+        available = True
+        await asyncio.gather(*(service.start() for service in services))
+        token = await services[0].sessions.issue(native, ttl_sec=60)
+        assert await asyncio.gather(*(service.authenticate("Bearer " + token) for service in services)) == [native] * 3
+
+
+@pytest.mark.asyncio
+async def test_missing_previously_observed_generation_is_unavailable(monkeypatch):
+    kv = AsyncMemoryKVStore()
+    selected = True
+    monkeypatch.setattr(service_module, "native_selected", lambda: selected)
+    binding = RexBinding("fixture", "http://mediahelp.test")
+    service = RexService(RexSessions(lambda: kv), binding=lambda: binding, runtime_username=lambda: binding.username)
+    await service.start()
+    selected = False
+    await service.start()
+    token = await service.sessions.issue(binding, ttl_sec=60)
+
+    async def missing(_key):
+        return None
+
+    monkeypatch.setattr(kv, "get_json", missing)
+    with pytest.raises(HTTPException) as unavailable:
+        await service.authenticate("Bearer " + token)
+    assert unavailable.value.status_code == 503
 
 
 @pytest.mark.asyncio

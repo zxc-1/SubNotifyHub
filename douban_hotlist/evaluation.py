@@ -8,6 +8,7 @@ from typing import Any, Literal
 from . import rules as _rules
 from .models import HotlistItem
 from .request_control import DoubanFetchError
+from .tmdb_lists import parse_tmdb_subject
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +110,10 @@ async def evaluate_item(
     decision = evaluate_rules(item, rules=rules, fallback_top_n=fallback_top_n)
     if decision.status == "reject" or not decision.missing_fields:
         return decision, {}
+    if parse_tmdb_subject(item.subject_id):
+        # TMDB charts have no Douban tags: tag rules judge a known empty set instead of waiting for Douban.
+        meta = {"tags": [], "known_fields": ("tags",)}
+        return evaluate_rules(item, rules=rules, meta=meta, fallback_top_n=fallback_top_n), meta
     try:
         meta = await resolve_subject_meta(item.subject_id, required_fields=set(decision.missing_fields))
     except DoubanFetchError as exc:

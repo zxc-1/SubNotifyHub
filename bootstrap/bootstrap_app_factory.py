@@ -283,6 +283,20 @@ def _mount_spa_assets(app: FastAPI, base_dir: Path) -> None:
     )
 
 
+def _mount_forward_bridges(app: FastAPI, forward_app: FastAPI) -> None:
+    """Mount the Forward bridge and the Rex bridge that shares its subscription state (API role)."""
+    log_run(biz, "▶️ 挂载转发入口：开始。", step="mount_forward", phase="start")
+    app.mount("/forward", forward_app)
+    log_ok(biz, "✅ 挂载转发入口完成：/forward 已可访问。", step="mount_forward", phase="done")
+    from forward_bridge import routes as forward_routes
+    from rex_bridge.main import build_rex_app
+
+    rex_app = build_rex_app()
+    app.mount("/rex", rex_app, name="rex")
+    app.state.rex_service = rex_app.state.rex_service
+    app.state.rex_shared_state = forward_routes._STATE
+
+
 def _run_startup_env_migrations() -> StartupEnvReport:
     """启动期一次性 env 迁移（最佳努力），必须在首次构建 Settings 单例之前完成。
 
@@ -428,14 +442,7 @@ def create_app() -> FastAPI:
         log_ok(biz, "✅ 挂载海报缓存目录完成。", step="mount_poster_cache", phase="done")
 
         if forward_app_local is not None:
-            log_run(biz, "▶️ 挂载转发入口：开始。", step="mount_forward", phase="start")
-            app.mount("/forward", forward_app_local)
-            log_ok(biz, "✅ 挂载转发入口完成：/forward 已可访问。", step="mount_forward", phase="done")
-            from forward_bridge import routes as forward_routes
-            from rex_bridge.main import build_rex_app
-
-            app.mount("/rex", build_rex_app(), name="rex")
-            app.state.rex_shared_state = forward_routes._STATE
+            _mount_forward_bridges(app, forward_app_local)
 
         log_run(biz, "▶️ 注册管理后台路由：开始。", step="router_admin", phase="start")
         app.include_router(admin_router)

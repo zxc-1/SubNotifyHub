@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import re
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from hmac import compare_digest
 from typing import Any, Literal
 
 from httpx import HTTPError
 
 from services.netdisk_connections.task_secrets import ShareAccessSecret
 from services.netdisk_rapid.creation_guard import creation_scope
+from services.netdisk_rapid.credentials import _secret_owner_key, _secret_record
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
@@ -26,6 +31,8 @@ from services.netdisk_rapid.models import (
     TransferTaskPatch,
     TransferTaskRecord,
 )
+from services.netdisk_rapid.native.content import UploadCheckpoint
+from services.netdisk_rapid.native.models import scoped_source_identity
 from services.netdisk_rapid.options import RapidBatchOptions, build_effective_batch_options
 from services.netdisk_rapid.provider_registry import connection_provider_id, share_provider_id
 from services.netdisk_rapid.sanitization import redact_sensitive_text
@@ -143,6 +150,7 @@ class NativeTaskServiceMixin:
         target_type: TargetType,
         requested_source_account_id: str | None = None,
         requested_target_account_id: str | None = None,
+        scope_root_ref: str | None = None,
     ) -> RapidSubmitReceipt:
         return await self._create_native_task(
             provider_id=provider_id,
@@ -154,7 +162,142 @@ class NativeTaskServiceMixin:
             target_type=target_type,
             requested_source_account_id=requested_source_account_id,
             requested_target_account_id=requested_target_account_id,
+            scope_root_ref=scope_root_ref,
         )
+
+    @creation_scope(require_legacy=False)
+    async def submit_native_entry_idempotent(
+        self,
+        *,
+        request_key: str,
+        payload_digest: str,
+        provider_id: str,
+        source_share_id: str,
+        source_entry_ref: str,
+        source_entry_path: str,
+        password: str | None,
+        target_cid: str,
+        target_type: TargetType,
+        requested_source_account_id: str | None = None,
+        requested_target_account_id: str | None = None,
+        allow_ordinary_upload: bool | None = None,
+        target_credential_fingerprint: str | None = None,
+        scope_root_ref: str | None = None,
+    ) -> RapidSubmitReceipt:
+        self._require_native_target(target_type)
+        if not isinstance(payload_digest, str) or not payload_digest.strip() or len(payload_digest) > 256:
+            raise NetdiskRapidError("VALIDATION_ERROR", "invalid Rapid submission payload digest")
+        if allow_ordinary_upload is not None and type(allow_ordinary_upload) is not bool:
+            raise NetdiskRapidError("VALIDATION_ERROR", "invalid Rapid task upload policy")
+        if target_credential_fingerprint is not None and (
+            not isinstance(target_credential_fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", target_credential_fingerprint)
+        ):
+            raise NetdiskRapidError("VALIDATION_ERROR", "invalid Rapid target credential fingerprint")
+        digest = hashlib.sha256(json.dumps([payload_digest, allow_ordinary_upload, *([scope_root_ref] if scope_root_ref else [])]).encode()).hexdigest()
+        proposed = f"netdisk-rapid-{uuid.uuid4().hex}"
+        reservation = await self.store.reserve_submission(request_key, digest, proposed)
+        task_id = reservation["task_id"]
+        if reservation["state"] == "ready":
+            return RapidSubmitReceipt(task_id, "task", "pending", datetime.fromisoformat(reservation["accepted_at"]))
+        route = await self._snapshot_route(task_id, provider_id, requested_source_account_id, requested_target_account_id)
+        if target_credential_fingerprint is not None:
+            selected_account = getattr(route, "target_account_id", None)
+            if selected_account is None or not compare_digest(target_credential_fingerprint, await self.target_credential_fingerprint(selected_account)):
+                raise NetdiskRapidError("ACCOUNT_IDENTITY_CHANGED", "Rapid target credentials do not match the media binding")
+        secret_ref, secret_records = await self._prepare_submission_secret(task_id, provider_id, password, scope_root_ref=scope_root_ref)
+        task = self._native_task_record(
+            task_id,
+            provider_id,
+            source_share_id,
+            source_entry_ref,
+            source_entry_path,
+            password,
+            target_cid,
+            target_type,
+            route,
+            secret_ref,
+            allow_ordinary_upload,
+            scope_root_ref=scope_root_ref,
+        )
+        task = replace(task, target_credential_fingerprint=target_credential_fingerprint)
+        self._require_record_creation_allowed(task)
+        snapshot = {
+            "source_account_id": task.source_account_id,
+            "target_account_id": task.target_account_id,
+            "route_mode": getattr(task.route_mode, "value", task.route_mode),
+            "route_revision": task.route_revision,
+            "source_credential_revision": task.source_credential_revision,
+            "target_credential_revision": task.target_credential_revision,
+        }
+        result = await self.store.finalize_submission(request_key, task, secret_records, snapshot)
+        if result["created"]:
+            try:
+                await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=task.run_no))
+                await self._enqueue(task_id)
+            except BaseException as original_error:
+                await self._compensate_native_submission(
+                    owner_type="task",
+                    owner_id=task_id,
+                    record=task,
+                    secret_ref=secret_ref,
+                    original_error=original_error,
+                )
+                raise
+        return RapidSubmitReceipt(task_id, "task", "pending", datetime.fromisoformat(result["accepted_at"]))
+
+    async def _prepare_submission_secret(
+        self, task_id: str, provider_id: str, password: str | None, *, scope_root_ref: str | None = None
+    ) -> tuple[str | None, dict]:
+        normalized = str(password or "").strip()
+        if not normalized and scope_root_ref is None:
+            return None, {}
+        if self.task_secret_service is None:
+            raise NetdiskRapidError("TASK_SECRET_UNAVAILABLE", "task secret service is unavailable")
+        replacement = await self.task_secret_service.prepare_replacement_for_task(
+            task_id=task_id,
+            provider_id=provider_id,
+            secret=ShareAccessSecret(password=normalized or None, scope_root_ref=scope_root_ref),
+            expires_at=_task_secret_expiry(),
+        )
+        record = replacement.record
+        return record.secret_ref, {
+            ("task_secret", record.secret_ref): _secret_record(record),
+            ("task_secret_owner", _secret_owner_key(record)): {"secret_ref": record.secret_ref},
+        }
+
+    async def cancel_submission_by_key(self, request_key: str) -> dict:
+        return await self.store.cancel_submission_by_key(request_key)
+
+    async def target_credential_fingerprint(self, account_id: str) -> str:
+        reader = getattr(getattr(self, "native_executor", None), "target_credential_fingerprint", None)
+        if reader is None:
+            raise NetdiskRapidError("TARGET_AUTH_MISSING", "Rapid target credential identity cannot be verified")
+        return await reader(account_id)
+
+    async def get_submission_by_key(self, request_key: str) -> dict | None:
+        reservation = await self.store.get_submission_by_key(request_key)
+        if reservation is None or reservation["state"] != "ready":
+            return reservation
+        record = await self.store.get_task(reservation["task_id"])
+        if record is None:
+            return {**reservation, "task_status": "deleted", "error_code": "TASK_NOT_FOUND", "target": None}
+        checkpoint = UploadCheckpoint.from_json(record.upload_checkpoint_json)
+        target = None
+        if checkpoint and checkpoint.target_file_id:
+            target = {
+                "file_id": checkpoint.target_file_id,
+                "parent_id": checkpoint.target_cid,
+                "size": checkpoint.receipt_size,
+                "sha1": checkpoint.receipt_sha1,
+                "reused": checkpoint.receipt_reused,
+            }
+        return {
+            **reservation,
+            "task_status": record.status.value,
+            "error_code": record.error_code,
+            "target": target,
+            "target_parent_id": record.target_cid,
+        }
 
     async def submit_native_directory(
         self,
@@ -169,6 +312,7 @@ class NativeTaskServiceMixin:
         options: RapidBatchOptions,
         requested_source_account_id: str | None = None,
         requested_target_account_id: str | None = None,
+        scope_root_ref: str | None = None,
     ) -> RapidBatchSubmitReceipt:
         return await self._create_native_batch(
             provider_id=provider_id,
@@ -181,6 +325,7 @@ class NativeTaskServiceMixin:
             options=options,
             requested_source_account_id=requested_source_account_id,
             requested_target_account_id=requested_target_account_id,
+            scope_root_ref=scope_root_ref,
         )
 
     async def submit_share(
@@ -233,6 +378,7 @@ class NativeTaskServiceMixin:
                         target_cid=target_cid,
                         target_type=target_type,
                         options=RapidBatchOptions(recursive=True),
+                        scope_root_ref=detected.root_entry_ref,
                     )
                 return await self.submit_native_entry(
                     provider_id=stable_provider,
@@ -243,6 +389,8 @@ class NativeTaskServiceMixin:
                     target_cid=target_cid,
                     target_type=target_type,
                 )
+            if detected.root_entry_ref is not None:
+                raise NetdiskRapidError("SHARE_READONLY_LISTING_UNAVAILABLE", "native scoped share listing is unavailable")
         return await self._create_task(
             source_type="share_url",
             provider="unknown",
@@ -399,39 +547,28 @@ class NativeTaskServiceMixin:
         target_type: TargetType,
         requested_source_account_id: str | None,
         requested_target_account_id: str | None,
+        scope_root_ref: str | None = None,
     ) -> RapidSubmitReceipt:
         self._require_native_target(target_type)
         task_id = f"netdisk-rapid-{uuid.uuid4().hex}"
         route = await self._snapshot_route(task_id, provider_id, requested_source_account_id, requested_target_account_id)
-        secret_ref = await self._put_task_secret(task_id, provider_id, password)
+        secret_ref = await self._put_task_secret(task_id, provider_id, password, scope_root_ref=scope_root_ref)
         record = None
         try:
             accepted_at = _now()
-            record = TransferTaskRecord(
-                task_id=task_id,
-                source_type="provider_share_entry",
-                provider=share_provider_id(provider_id),
-                source_identity=self._native_identity(source_share_id, source_entry_ref),
-                source_path=source_entry_path,
-                target_type=target_type,
-                target_cid=target_cid,
-                transfer_mode=TransferMode.TARGET_NATIVE_UPLOAD,
-                material_mode=MaterialMode.REJECT,
-                source_stage=SourceStage.NATIVE,
-                status=TaskStatus.PENDING,
-                created_at=accepted_at,
-                updated_at=accepted_at,
-                source_share_id=source_share_id,
-                source_entry_ref=source_entry_ref,
-                source_entry_path=source_entry_path,
-                source_secret_ref=secret_ref,
-                source_password_required=bool(str(password or "").strip()),
-                source_account_id=getattr(route, "source_account_id", None),
-                target_account_id=getattr(route, "target_account_id", None),
-                route_mode=getattr(route, "route_mode", None),
-                route_revision=getattr(route, "route_revision", None),
-                source_credential_revision=getattr(route, "source_credential_revision", None),
-                target_credential_revision=getattr(route, "target_credential_revision", None),
+            record = self._native_task_record(
+                task_id,
+                provider_id,
+                source_share_id,
+                source_entry_ref,
+                source_entry_path,
+                password,
+                target_cid,
+                target_type,
+                route,
+                secret_ref,
+                accepted_at=accepted_at,
+                scope_root_ref=scope_root_ref,
             )
             record = await self.store.create_task(record)
             await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
@@ -440,6 +577,52 @@ class NativeTaskServiceMixin:
             await self._compensate_native_submission(owner_type="task", owner_id=task_id, record=record, secret_ref=secret_ref, original_error=original_error)
             raise
         return RapidSubmitReceipt(task_id, "task", "pending", accepted_at)
+
+    def _native_task_record(
+        self,
+        task_id: str,
+        provider_id: str,
+        source_share_id: str,
+        source_entry_ref: str,
+        source_entry_path: str,
+        password: str | None,
+        target_cid: str,
+        target_type: TargetType,
+        route,
+        secret_ref: str | None,
+        allow_ordinary_upload: bool | None = None,
+        *,
+        accepted_at: datetime | None = None,
+        scope_root_ref: str | None = None,
+    ) -> TransferTaskRecord:
+        accepted_at = accepted_at or _now()
+        return TransferTaskRecord(
+            task_id=task_id,
+            source_type="provider_share_entry",
+            provider=share_provider_id(provider_id),
+            source_identity=scoped_source_identity(self._native_identity(source_share_id, source_entry_ref), scope_root_ref),
+            source_path=source_entry_path,
+            target_type=target_type,
+            target_cid=target_cid,
+            transfer_mode=TransferMode.TARGET_NATIVE_UPLOAD,
+            material_mode=MaterialMode.REJECT,
+            source_stage=SourceStage.NATIVE,
+            status=TaskStatus.PENDING,
+            created_at=accepted_at,
+            updated_at=accepted_at,
+            source_share_id=source_share_id,
+            source_entry_ref=source_entry_ref,
+            source_entry_path=source_entry_path,
+            source_secret_ref=secret_ref,
+            allow_ordinary_upload=allow_ordinary_upload,
+            source_password_required=bool(str(password or "").strip()) or scope_root_ref is not None,
+            source_account_id=getattr(route, "source_account_id", None),
+            target_account_id=getattr(route, "target_account_id", None),
+            route_mode=getattr(route, "route_mode", None),
+            route_revision=getattr(route, "route_revision", None),
+            source_credential_revision=getattr(route, "source_credential_revision", None),
+            target_credential_revision=getattr(route, "target_credential_revision", None),
+        )
 
     @creation_scope(require_legacy=False)
     async def _create_native_batch(
@@ -455,11 +638,12 @@ class NativeTaskServiceMixin:
         options: RapidBatchOptions,
         requested_source_account_id: str | None,
         requested_target_account_id: str | None,
+        scope_root_ref: str | None = None,
     ) -> RapidBatchSubmitReceipt:
         self._require_native_target(target_type)
         batch_id = f"netdisk-rapid-batch-{uuid.uuid4().hex}"
         route = await self._snapshot_route(batch_id, provider_id, requested_source_account_id, requested_target_account_id)
-        secret_ref = await self._put_task_secret(batch_id, provider_id, password, owner_type="batch")
+        secret_ref = await self._put_task_secret(batch_id, provider_id, password, owner_type="batch", scope_root_ref=scope_root_ref)
         accepted_at = _now()
         effective = build_effective_batch_options(self.global_options, options)
         batch = BatchTaskRecord(
@@ -520,9 +704,11 @@ class NativeTaskServiceMixin:
         if getattr(self, "native_only", False) and target_type != "115_normal":
             raise NetdiskRapidError("TARGET_TYPE_RETIRED", "Rapid supports the 115 Cookie target")
 
-    async def _put_task_secret(self, owner_id: str, provider_id: str, password: str | None, *, owner_type: Literal["task", "batch"] = "task") -> str | None:
+    async def _put_task_secret(
+        self, owner_id: str, provider_id: str, password: str | None, *, owner_type: Literal["task", "batch"] = "task", scope_root_ref: str | None = None
+    ) -> str | None:
         normalized = str(password or "").strip()
-        if not normalized:
+        if not normalized and scope_root_ref is None:
             return None
         if self.task_secret_service is None:
             raise NetdiskRapidError("TASK_SECRET_UNAVAILABLE", "task secret service is unavailable")
@@ -533,7 +719,7 @@ class NativeTaskServiceMixin:
             owner_type=owner_type,
             owner_id=owner_id,
             provider_id=provider_id,
-            secret=ShareAccessSecret(password=normalized),
+            secret=ShareAccessSecret(password=normalized or None, scope_root_ref=scope_root_ref),
             expires_at=_task_secret_expiry(),
         )
 

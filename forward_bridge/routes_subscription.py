@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+import hmac
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
+from application.usecases.subscription_entrypoints import compatibility_view, get_native_subscription_backend, iter_subscriptions, native_selected
 from core.exceptions.policy import build_runtime_policy_details, runtime_policy_log_kwargs
 from core.log_helper import log_helper
+from domain.media_workflows.errors import MediaWorkflowError
+from ports.settings_provider import get_settings
 
 from .config import verify_forward_token
 from .models import ForwardDataResponse, ForwardResponse, ForwardSubscribePayload
 from .route_dependencies import ensure_enabled
+from .subscription_api import ensure_native_from_payload, native_forward_actor
 from .subscription_identity import payload_media_type
 
 subscription_router = APIRouter()
@@ -26,7 +32,8 @@ def _routes_module():
 def _log_forward_payload(routes_module: Any, payload: ForwardSubscribePayload, *, title: str, warn_text: str) -> None:
     routes_module.log(title)
     try:
-        routes_module.log("  payload = " + routes_module.json.dumps(dict(payload), ensure_ascii=False))
+        fields = {k: v for k, v in dict(payload).items() if k not in {"search_keywords", "search_sources"}}
+        routes_module.log("  payload = " + routes_module.json.dumps(fields, ensure_ascii=False))
     except (ValueError, TypeError) as e:
         routes_module.biz.warn(warn_text, type(e).__name__, reason=type(e).__name__)
         routes_module.log("  payload = <print failed>")
@@ -327,8 +334,67 @@ def _subscription_matches_username(entry: Dict[str, Any], username: str) -> bool
     return any(value == target for value in values)
 
 
+def _native_failure(routes_module, exc: MediaWorkflowError) -> JSONResponse:
+    status = 404 if exc.code == "NOT_FOUND" else 422 if exc.code == "VALIDATION_ERROR" else 409
+    if exc.code.startswith("MEDIA_") or exc.code == "CREDENTIAL_UNAVAILABLE":
+        status = 503
+    warnings = (exc.details or {}).get("warnings")
+    diagnostics = {"warnings": warnings} if warnings else None
+    return JSONResponse(routes_module._resp(False, exc.message, data=diagnostics, code=exc.code), status_code=status)
+
+
+async def _native_find(tmdb_id: int, media_type: str | None = None) -> dict | None:
+    actor = native_forward_actor()
+    filters = {"media_type": media_type} if media_type in {"movie", "tv"} else {}
+    found = [item async for item in iter_subscriptions(actor, backend=get_native_subscription_backend(), **filters) if item["tmdb_id"] == tmdb_id]
+    if len(found) > 1:
+        raise MediaWorkflowError("SUBSCRIPTION_AMBIGUOUS", "已有多个本地订阅，请从管理页面选择具体订阅")
+    return found[0] if found else None
+
+
+async def _native_remove(routes_module, tmdb_id: int, season: int | None, media_type: str | None = None):
+    try:
+        subscribed = await _native_find(tmdb_id, media_type)
+        if subscribed is None:
+            raise MediaWorkflowError("NOT_FOUND", "原生订阅不存在")
+        backend = get_native_subscription_backend()
+        actor = native_forward_actor()
+        ident, revision = subscribed["subscription_id"], subscribed["revision"]
+        selection = subscribed["selection"]
+        if season is None:
+            await backend.archive(actor, ident, revision, uuid4().hex)
+        elif subscribed["media_type"] != "tv":
+            raise MediaWorkflowError("VALIDATION_ERROR", "电影订阅不能按季取消")
+        elif selection["mode"] == "all":
+            if season != 0:
+                raise MediaWorkflowError("VALIDATION_ERROR", "请先在管理端将全部季订阅改为明确选季")
+            if selection["include_specials"]:
+                ranges = {k: v for k, v in selection.get("episode_ranges", {}).items() if k != "0"}
+                await backend.update_selection(actor, ident, revision, {**selection, "include_specials": False, "episode_ranges": ranges}, uuid4().hex)
+        elif season in selection["seasons"]:
+            remaining = [value for value in selection["seasons"] if value != season]
+            if remaining:
+                ranges = {key: value for key, value in selection.get("episode_ranges", {}).items() if int(key) != season}
+                next_selection = {**selection, "seasons": remaining, "include_specials": 0 in remaining, "episode_ranges": ranges}
+                await backend.update_selection(actor, ident, revision, next_selection, uuid4().hex)
+            else:
+                await backend.archive(actor, ident, revision, uuid4().hex)
+    except MediaWorkflowError as exc:
+        return _native_failure(routes_module, exc)
+    return JSONResponse(routes_module._resp(True, "accepted", data={"status": "unsubscribed", "uuid": ident}))
+
+
 async def handle_forward_user_subscribe_list(username: str, refresh: bool = False):
     routes_module = _routes_module()
+    if native_selected():
+        expected = str(getattr(get_settings(), "ADMIN_USERNAME", "") or "").strip()
+        if not expected or not hmac.compare_digest(username.strip().encode(), expected.encode()):
+            return JSONResponse(routes_module._resp(False, "unknown subscription owner", code="FORBIDDEN"), status_code=403)
+        try:
+            items = [compatibility_view(row) async for row in iter_subscriptions(native_forward_actor(), backend=get_native_subscription_backend())]
+        except MediaWorkflowError as exc:
+            return _native_failure(routes_module, exc)
+        return routes_module._resp(True, "ok", data={"username": username, "items": items})
 
     with routes_module.biz.entry(
         domain="转发桥",
@@ -430,6 +496,18 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
     season, invalid_season_response = _parse_optional_season_or_response(routes_module, payload.season, action="subscribe")
     if invalid_season_response is not None:
         return invalid_season_response
+
+    if native_selected():
+        try:
+            receipt = await ensure_native_from_payload(payload)
+        except MediaWorkflowError as exc:
+            return _native_failure(routes_module, exc)
+        except ValueError:
+            return _native_failure(routes_module, MediaWorkflowError("VALIDATION_ERROR", "订阅参数不合法"))
+        data = {"uuid": receipt["subscription_id"], "status": "accepted", "job": receipt["job_receipt"]}
+        if receipt.get("warnings"):
+            data["warnings"] = receipt["warnings"]
+        return JSONResponse(routes_module._resp(True, "accepted", data=data))
 
     key = routes_module._pending_key(tmdb_id, season, payload_media_type(payload))
     routes_module.biz.step("pending 去重/互斥：避免同一 tmdb/season 并发重复订阅。失败将继续处理但可能重复。", i=2, total=4)
@@ -536,6 +614,9 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
     )
     routes_module.biz.step("pending 去重/互斥：避免同一 tmdb/season 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4, action="unsubscribe")
 
+    if native_selected():
+        return await _native_remove(routes_module, tmdb_id, season, payload_media_type(payload, infer=False))
+
     key = routes_module._pending_key(tmdb_id, season, payload_media_type(payload, infer=False))
 
     duplicate_response = await _duplicate_pending_response(
@@ -557,82 +638,35 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
     )
 
-    pending_claim = None
-    try:
-        claimed_pending = await routes_module._STATE.claim_pending(key, "unsub")
-    except (AttributeError, ValueError, KeyError, RuntimeError):
-        routes_module.biz.warn(
-            "⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
-            key=str(key),
-        )
-    else:
-        if not claimed_pending:
-            routes_module.biz.info(
-                "ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
-                tmdb_id=tmdb_id,
-                season=season,
-            )
-            routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
-            return routes_module._resp(True, "accepted")
-        pending_claim = claimed_pending if hasattr(claimed_pending, "generation") else None
+    pending_claim, duplicate_response = await _claim_pending_or_duplicate_response(
+        routes_module,
+        key=key,
+        kind="unsub",
+        tmdb_id=tmdb_id,
+        season=season,
+        warn_text="⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+        info_text="ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+    )
+    if duplicate_response is not None:
+        return duplicate_response
 
     routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
-    task_coro = routes_module.ensure_unsub_job(tmdb_id, season, payload_media_type(payload, infer=False))
-    try:
-        task = routes_module.create_task_logged(
-            task_coro,
-            name=f"forward_bg_unsub:{tmdb_id}:{season}",
-            log=routes_module.biz,
-        )
-        try:
-            if pending_claim is not None:
-                await routes_module._STATE.register_task(key, "unsub", task, claim=pending_claim)
-            else:
-                await routes_module._STATE.register_task(key, "unsub", task)
-        except (ValueError, KeyError) as e:
-            routes_module.biz.warn(
-                "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
-        routes_module.biz.ok(
-            "✅ 已受理取消订阅：取消订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
-            tmdb_id,
-            season,
-            tmdb_id=tmdb_id,
-            season=season,
-        )
-    except (RuntimeError, ValueError) as e:
-        try:
-            await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError, TypeError):
-            pass
-        try:
-            task_coro.close()
-        except (AttributeError, RuntimeError):
-            pass
-        routes_module.biz.fail(
-            "❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
-            str(e)[:80],
-            tmdb_id=tmdb_id,
-            season=season,
-            error=str(e)[:80],
-            **runtime_policy_log_kwargs("forward.bridge.unsubscribe_task_failed"),
-        )
-        runtime_policy = build_runtime_policy_details("forward.bridge.unsubscribe_task_failed")
-        return JSONResponse(
-            routes_module._resp(
-                False,
-                "forward bridge 调度后台取消订阅任务失败",
-                data={
-                    "detail": str(e)[:80],
-                    **runtime_policy,
-                },
-                code="forward.bridge.unsubscribe_task_failed",
-            ),
-            status_code=500,
-        )
+    task_error_response = await _schedule_forward_task(
+        routes_module,
+        key=key,
+        kind="unsub",
+        task_coro=routes_module.ensure_unsub_job(tmdb_id, season, payload_media_type(payload, infer=False)),
+        task_name=f"forward_bg_unsub:{tmdb_id}:{season}",
+        tmdb_id=tmdb_id,
+        season=season,
+        ok_log="✅ 已受理取消订阅：取消订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
+        policy_key="forward.bridge.unsubscribe_task_failed",
+        fail_log="❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
+        response_message="forward bridge 调度后台取消订阅任务失败",
+        pending_claim=pending_claim,
+    )
+    if task_error_response is not None:
+        return task_error_response
 
     return routes_module._resp(True, "accepted")
 
@@ -686,6 +720,9 @@ async def handle_forward_unsubscribe_by_mediaid(
     season, invalid_season_response = _parse_optional_season_or_response(routes_module, season, action="unsubscribe_by_mediaid")
     if invalid_season_response is not None:
         return invalid_season_response
+
+    if native_selected():
+        return await _native_remove(routes_module, tmdb_id, season, None)
 
     key = routes_module._pending_key(tmdb_id, season)
     duplicate_response = await _duplicate_pending_response(
@@ -769,6 +806,27 @@ async def handle_forward_subscribe_status(
     season, invalid_season_response = _parse_optional_season_or_response(routes_module, season, action="subscribe_status")
     if invalid_season_response is not None:
         return invalid_season_response
+
+    if native_selected():
+        try:
+            row = await _native_find(tmdb_id, "tv" if season is not None else None)
+        except MediaWorkflowError as exc:
+            return _native_failure(routes_module, exc)
+        view = compatibility_view(row) if row is not None else {}
+        subscribed = row is not None
+        if row is not None and season is not None:
+            subscribed = row["selection"]["include_specials"] if season == 0 else view["full_season"] or season in view["selected_seasons"]
+        return routes_module._resp(
+            True,
+            "ok",
+            data={
+                **view,
+                "seasons": view.get("selected_seasons", []),
+                "subscribed": subscribed,
+                "status": "subscribed" if subscribed else "not_subscribed",
+                "mediaid": mediaid,
+            },
+        )
 
     if routes_module._pending_unsub_active(tmdb_id, season):
         return routes_module._resp(True, "ok", data={"subscribed": False, "status": "pending_unsubscribe", "mediaid": mediaid})

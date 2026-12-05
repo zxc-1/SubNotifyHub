@@ -130,9 +130,9 @@ def read_paused(filters: Dict[str, Any]) -> bool:
 def auto_state_pref_from_list_key(list_key: str) -> str:
     """按榜单前缀推断自动订阅的媒体类型：movie_ → movie，tv_ / show_ → tv，其余为空。"""
     normalized = str(list_key or "").strip().lower()
-    if normalized.startswith("movie_"):
+    if normalized.startswith(("movie_", "tmdb_movie_")):
         return "movie"
-    if normalized.startswith("tv_") or normalized.startswith("show_"):
+    if normalized.startswith(("tv_", "show_", "tmdb_tv_")):
         return "tv"
     return ""
 

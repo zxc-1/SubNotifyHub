@@ -6,8 +6,10 @@ from typing import Any
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from application.usecases.subscription_entrypoints import native_selected
 from forward_bridge import routes as canonical
 from forward_bridge.login_guard import client_key, get_login_guard, rate_limited_response
+from forward_bridge.native_auth import native_bridge_auth
 from forward_bridge.notify_ctx import defer_login_success_notifications, get_notify_ctx, reset_notify_ctx, set_notify_ctx
 
 from .auth import RexBinding, RexSessions, active_username, current_binding, session_auto_renew, session_ttl
@@ -27,8 +29,17 @@ class RexService:
         self.binding = binding
         self.runtime_username = runtime_username
 
-    async def _canonical_call(self, handler: Callable[..., Awaitable[Any]], *args: Any, **kwargs: Any) -> Any:
-        marker = set_notify_ctx({**get_notify_ctx(), "source_tag": "Rex 客户端", "login_via": "rex"})
+    async def start(self) -> None:
+        await self.sessions.select_backend("native" if native_selected() else "mediahelp")
+
+    async def _canonical_call(self, handler: Callable[..., Awaitable[Any]], *args: Any, principal: RexBinding | None = None, **kwargs: Any) -> Any:
+        context = {**get_notify_ctx(), "source_tag": "Rex 客户端", "login_via": "rex"}
+        if principal is not None:
+            if (principal.backend == "native") != native_selected():
+                raise HTTPException(401, "Rex subscription backend changed", headers={"WWW-Authenticate": "Bearer"})
+            if principal.backend == "native":
+                context["native_actor"] = principal.username
+        marker = set_notify_ctx(context)
         try:
             return await handler(*args, **kwargs)
         finally:
@@ -38,8 +49,14 @@ class RexService:
         parts = (authorization or "").split()
         if len(parts) != 2 or parts[0].lower() != "bearer":
             raise HTTPException(401, "Rex Bearer session required", headers={"WWW-Authenticate": "Bearer"})
-        binding = self.binding()
-        if self.runtime_username() != binding.username:
+        await self.start()
+        try:
+            binding = self.binding()
+        except HTTPException as exc:
+            if native_selected() and exc.status_code == 403:
+                raise HTTPException(401, "Rex administrator credentials changed", headers={"WWW-Authenticate": "Bearer"}) from None
+            raise
+        if binding.backend != "native" and self.runtime_username() != binding.username:
             raise HTTPException(401, "Rex upstream account changed or requires login", headers={"WWW-Authenticate": "Bearer"})
         renew_ttl = session_ttl() if session_auto_renew() else None
         return await self.sessions.authenticate(parts[1], binding, renew_ttl_sec=renew_ttl)
@@ -49,6 +66,19 @@ class RexService:
         username, password = form.get("username"), form.get("password")
         if not isinstance(username, str) or not isinstance(password, str) or not username.strip() or not password.strip():
             raise HTTPException(422, "username and password are required")
+        if native_selected():
+            await self.start()
+            record = await native_bridge_auth.login(username, password, source_ip=request.client.host if request.client else "unknown")
+            binding = self.binding()
+            if binding.backend != "native" or (binding.username, binding.base, binding.session_version) != (
+                record["username"],
+                record["backend_instance_id"],
+                record["session_version"],
+            ):
+                raise HTTPException(503, "Rex native binding changed during login")
+            ttl = session_ttl()
+            token = await self.sessions.issue(binding, ttl_sec=ttl)
+            return JSONResponse({"access_token": token, "token_type": "bearer", "success": True, "expires_in": ttl})
         # 锁住的来源不管提交什么用户名都是 429，探不出绑定的账号。
         key = client_key(request)
         retry = get_login_guard().retry_after(key)
@@ -66,6 +96,7 @@ class RexService:
             return rex_reply(result)
         if self.binding() != binding or self.runtime_username() != binding.username:
             raise HTTPException(503, "Rex upstream binding changed during login")
+        await self.start()
         token = await self.sessions.issue(binding, ttl_sec=ttl)
         try:
             await self._canonical_call(canonical.notify_mediahelp, "mediahelp_login_success", {"username": binding.username})
@@ -79,7 +110,9 @@ class RexService:
     async def list_subscriptions(self, principal: RexBinding, username: str, refresh: bool = False) -> JSONResponse:
         if username.strip() != principal.username:
             raise HTTPException(403, "subscription username does not match session")
-        result = read_forward(await self._canonical_call(canonical.handle_forward_user_subscribe_list, principal.username, refresh=refresh))
+        result = read_forward(
+            await self._canonical_call(canonical.handle_forward_user_subscribe_list, principal.username, refresh=refresh, principal=principal)
+        )
         if not result.ok:
             return rex_reply(result)
         data = result.body.get("data")
@@ -89,7 +122,7 @@ class RexService:
         try:
             for row in data["items"]:
                 tid = row["tmdb_id"]
-                fields = dict(canonical.get_sub_entry(int(tid), str(row.get("media_type") or "")) or {})
+                fields = {} if principal.backend == "native" else dict(canonical.get_sub_entry(int(tid), str(row.get("media_type") or "")) or {})
                 fields.update(row)
                 items.append(subscription_item(tid, fields))
         except (ValueError, TypeError, KeyError) as exc:
@@ -103,9 +136,18 @@ class RexService:
         except ValueError as exc:
             raise HTTPException(422, "mediaid must be tmdb:<positive integer>") from exc
 
-    async def status(self, mediaid: str, season: int | None = None, refresh: bool = False) -> JSONResponse:
+    async def status(
+        self,
+        mediaid: str,
+        season: int | None = None,
+        refresh: bool = False,
+        *,
+        principal: RexBinding | None = None,
+    ) -> JSONResponse:
         tid = self._media_id(mediaid)
-        result = read_forward(await self._canonical_call(canonical.handle_forward_subscribe_status, f"tmdb:{tid}", season=season, refresh=refresh))
+        result = read_forward(
+            await self._canonical_call(canonical.handle_forward_subscribe_status, f"tmdb:{tid}", season=season, refresh=refresh, principal=principal)
+        )
         if not result.ok:
             return rex_reply(result)
         data = result.body.get("data")
@@ -113,14 +155,15 @@ class RexService:
             raise HTTPException(502, "invalid canonical subscription status")
         item = None
         if data["subscribed"]:
-            fields = dict(canonical.get_sub_entry(tid) or {})
+            fields = dict(data) if principal is not None and principal.backend == "native" else dict(canonical.get_sub_entry(tid) or {})
             fields.update({key: data[key] for key in ("name",) if data.get(key)})
             item = subscription_item(tid, fields)
         return rex_reply(result, data=item, meta={"status": data.get("status"), "season": season})
 
-    async def subscribe(self, payload: RexSubscribePayload) -> JSONResponse:
-        return rex_reply(read_forward(await self._canonical_call(canonical.handle_forward_subscribe, payload.to_forward())))
+    async def subscribe(self, payload: RexSubscribePayload, *, principal: RexBinding | None = None) -> JSONResponse:
+        return rex_reply(read_forward(await self._canonical_call(canonical.handle_forward_subscribe, payload.to_forward(), principal=principal)))
 
-    async def unsubscribe(self, mediaid: str, season: int | None = None) -> JSONResponse:
+    async def unsubscribe(self, mediaid: str, season: int | None = None, *, principal: RexBinding | None = None) -> JSONResponse:
         tid = self._media_id(mediaid)
-        return rex_reply(read_forward(await self._canonical_call(canonical.handle_forward_unsubscribe_by_mediaid, f"tmdb:{tid}", season=season)))
+        result = await self._canonical_call(canonical.handle_forward_unsubscribe_by_mediaid, f"tmdb:{tid}", season=season, principal=principal)
+        return rex_reply(read_forward(result))

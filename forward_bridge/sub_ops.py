@@ -53,7 +53,7 @@ def _entry_fields(entry: dict) -> tuple[dict, dict, str, str, str]:
     raw = _as_dict(entry.get("raw"))
     params = _as_dict(raw.get("params")).copy()
     name = _as_str(raw.get("name")) or _as_str(entry.get("name")) or _as_str(params.get("custom_name"))
-    cron = _as_str(raw.get("cron")) or _as_str(params.get("cron")) or "0 */6 * * *"
+    cron = _as_str(raw.get("cron")) or _as_str(params.get("cron")) or _as_str(entry.get("cron")) or "0 */6 * * *"
     uuid = _as_str(entry.get("uuid")) or _as_str(raw.get("uuid"))
     return raw, params, name, cron, uuid
 

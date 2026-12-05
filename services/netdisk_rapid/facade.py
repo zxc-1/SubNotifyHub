@@ -74,6 +74,7 @@ class NetdiskRapidFacade:
 
         if self.share_lister.is_native(detected):
             receipts: list[RapidSubmitReceipt] = []
+            scope = {"scope_root_ref": detected.root_entry_ref} if detected.root_entry_ref else {}
             for ref in selected:
                 locator = self.share_lister.native_locator_for(detected, ref)
                 receipts.append(
@@ -85,10 +86,13 @@ class NetdiskRapidFacade:
                         password=detected.password,
                         target_cid=target_cid,
                         target_type=target_type,
+                        **scope,
                     )
                 )
             return receipts
 
+        if detected.root_entry_ref is not None:
+            raise NetdiskRapidError("SHARE_READONLY_LISTING_UNAVAILABLE", "native scoped share listing is unavailable")
         bridge = self.share_lister.bridge_for(detected)
         if bridge is not None:
             async with self._legacy_creation_scope():
@@ -208,6 +212,7 @@ class NetdiskRapidFacade:
             self._require_legacy_openlist()
             raise NetdiskRapidError("NATIVE_PROVIDER_NOT_IMPLEMENTED", "native source provider is unavailable")
         locator = self.share_lister.native_locator_for(detected, entry_ref)
+        scope = {"scope_root_ref": detected.root_entry_ref} if detected.root_entry_ref else {}
         return await self.task_service.submit_native_directory(
             provider_id=locator.provider_id,
             source_share_id=locator.share_id,
@@ -217,6 +222,7 @@ class NetdiskRapidFacade:
             target_cid=target_cid,
             target_type=target_type,
             options=options,
+            **scope,
         )
 
     async def submit_share(self, *, raw_url: str, password: str | None, target_cid: str, target_type: TargetType) -> RapidSubmitReceipt:
@@ -246,6 +252,51 @@ class NetdiskRapidFacade:
             requested_source_account_id=requested_source_account_id,
             requested_target_account_id=requested_target_account_id,
         )
+
+    async def submit_native_entry_idempotent(
+        self,
+        *,
+        request_key: str,
+        payload_digest: str,
+        provider_id: str,
+        source_share_id: str,
+        source_entry_ref: str,
+        source_entry_path: str,
+        password: str | None,
+        target_cid: str,
+        target_type: TargetType,
+        requested_source_account_id: str | None = None,
+        requested_target_account_id: str | None = None,
+        allow_ordinary_upload: bool | None = None,
+        target_credential_fingerprint: str | None = None,
+        scope_root_ref: str | None = None,
+    ) -> RapidSubmitReceipt:
+        scope = {"scope_root_ref": scope_root_ref} if scope_root_ref else {}
+        return await self.task_service.submit_native_entry_idempotent(
+            request_key=request_key,
+            payload_digest=payload_digest,
+            provider_id=provider_id,
+            source_share_id=source_share_id,
+            source_entry_ref=source_entry_ref,
+            source_entry_path=source_entry_path,
+            password=password,
+            target_cid=target_cid,
+            target_type=target_type,
+            requested_source_account_id=requested_source_account_id,
+            requested_target_account_id=requested_target_account_id,
+            allow_ordinary_upload=allow_ordinary_upload,
+            target_credential_fingerprint=target_credential_fingerprint,
+            **scope,
+        )
+
+    async def cancel_submission_by_key(self, request_key: str) -> dict:
+        return await self.task_service.cancel_submission_by_key(request_key)
+
+    async def target_credential_fingerprint(self, account_id: str) -> str:
+        return await self.task_service.target_credential_fingerprint(account_id)
+
+    async def get_submission_by_key(self, request_key: str) -> dict | None:
+        return await self.task_service.get_submission_by_key(request_key)
 
     async def submit_native_directory(
         self,

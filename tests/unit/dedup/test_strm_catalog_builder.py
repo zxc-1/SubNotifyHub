@@ -6,6 +6,37 @@ from pathlib import Path
 import pytest
 
 
+@pytest.mark.asyncio
+async def test_native_catalog_uses_exact_managed_path_without_storing_grants(tmp_path):
+    from domain.media_workflows.library import CloudEntry
+    from services.dedup.services.strm_catalog_builder import StrmCatalogBuilder
+
+    managed = tmp_path / "Film.strm"
+    copy = tmp_path / "Copy.strm"
+    target = "https://player.invalid/prefix/media/play/artifact_A?grant=private-grant&token=private-token&fileId=13"
+    for path in (managed, copy):
+        path.write_text(target)
+
+    class NativeCatalog:
+        async def resolve_artifact(self, artifact_id, *, absolute_path=None):
+            assert artifact_id == "artifact_A"
+            if absolute_path == str(managed.resolve()):
+                return CloudEntry("bound", "42", "7", "Film.mkv", False, 4, None, None, None)
+            return None
+
+    def legacy_lookup(target):
+        pytest.fail("Native playback must resolve through the artifact catalog")
+
+    rows = await StrmCatalogBuilder(
+        catalog=FakeCatalog(), roots=[tmp_path], account_identity="current", artifact_catalog=lambda: NativeCatalog(), ownership_facts=legacy_lookup
+    ).rebuild()
+    assert len(rows) == 2 and "private-" not in repr(rows)
+    copied, real = rows
+    assert (copied.ownership_hint, copied.cloud115_file_id) == ("unresolved", None)
+    assert (real.ownership_hint, real.verified_account_identity, real.cloud115_file_id, real.cloud115_parent_cid) == ("owned", "current", "42", 7)
+    assert real.target_url == "/media/play/artifact_A" and real.playback_identity == "native:artifact_A"
+
+
 class FakeCatalog:
     def __init__(self) -> None:
         self.rows = []

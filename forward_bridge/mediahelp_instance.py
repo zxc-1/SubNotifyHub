@@ -15,6 +15,7 @@ from . import config
 class MediaHelpTarget:
     base_url: str
     instance_key: str
+    require_selected: bool = False
 
 
 _target = ContextVar[MediaHelpTarget | None]("mediahelp_target", default=None)
@@ -47,19 +48,26 @@ def assert_mediahelp_target_current() -> None:
     from .subscription_identity import SubscriptionStateUnavailable
 
     target = _target.get()
+    if target and target.require_selected:
+        from application.usecases.subscription_entrypoints import native_selected
+
+        if native_selected():
+            raise SubscriptionStateUnavailable("state_unavailable: MediaHelp is no longer the selected subscription backend")
     if target and target.instance_key != mediahelp_instance_key(config.get_mediahelp_base()):
         raise SubscriptionStateUnavailable("state_unavailable: MediaHelp instance changed; retry against the current instance")
 
 
 @contextmanager
-def mediahelp_target(*, expected_instance_key: str | None = None):
+def mediahelp_target(*, expected_instance_key: str | None = None, require_selected: bool = False):
     """Bind a reentrant operation target; reject a changed configuration at its boundary."""
     from .subscription_identity import SubscriptionStateUnavailable
 
     target = _target.get()
     if target is None:
         base = config.get_mediahelp_base()
-        target = MediaHelpTarget(base_url=base, instance_key=mediahelp_instance_key(base))
+        target = MediaHelpTarget(base_url=base, instance_key=mediahelp_instance_key(base), require_selected=require_selected)
+    elif require_selected and not target.require_selected:
+        target = MediaHelpTarget(target.base_url, target.instance_key, require_selected=True)
     if expected_instance_key is not None and target.instance_key != expected_instance_key:
         raise SubscriptionStateUnavailable("state_unavailable: MediaHelp instance does not match the expected target")
     token = _target.set(target)

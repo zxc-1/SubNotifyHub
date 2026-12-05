@@ -73,6 +73,9 @@ def init_logging(
         uvi_logger.handlers.clear()
         uvi_logger.propagate = True
 
+    from .access_privacy import media_playback_access_filter
+
+    logging_module.getLogger("uvicorn.access").addFilter(media_playback_access_filter)
     access_flag = get_access_log_flag_raw_func().strip().lower()
     if access_flag in ("1", "true", "yes", "on"):
         logging_module.getLogger("uvicorn.access").setLevel(level)

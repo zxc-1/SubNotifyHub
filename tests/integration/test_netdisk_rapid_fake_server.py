@@ -101,6 +101,114 @@ async def finish(admin, runtime, receipt):
     return tasks
 
 
+async def test_aliyun_folder_dispatch_preserves_scope_for_pagination_selection_and_reopen(tmp_path, monkeypatch):
+    from services.netdisk_connections.task_secrets import TaskSecretService
+    from services.netdisk_rapid.credentials import RapidCredentialStore
+    from services.netdisk_rapid.errors import NetdiskRapidError
+    from services.netdisk_rapid.native.models import SourceLocator
+
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "aliyun")
+    upstream = NativeHTTPFakeServer(case)
+    sdk = NativePan115SDKBoundary(rapid_hit=True)
+    lists = []
+
+    def item(ref, parent, *, folder=False):
+        return {"file_id": ref, "parent_file_id": parent, "name": ref if folder else f"{ref}.mkv", "type": "folder" if folder else "file", "size": 100}
+
+    async def source_http(request):
+        path = request.url.path
+        body = json.loads(request.content) if request.content else {}
+        if path == "/v2/share_link/get_share_token":
+            assert body["share_id"] == "fixture-share"
+        if path == "/v2/file/get":
+            assert body == {"share_id": "fixture-share", "file_id": "alpha"}
+            return httpx.Response(200, json=item("alpha", "root", folder=True))
+        if path == "/adrive/v3/file/list":
+            assert body["share_id"] == "fixture-share"
+            parent, cursor = body["parent_file_id"], body["marker"]
+            lists.append((parent, cursor))
+            rows, next_marker = {
+                ("root", ""): ([item("alpha", "root", folder=True), item("beta", "root", folder=True)], ""),
+                ("alpha", ""): ([item("nested", "alpha", folder=True)], "alpha-page-2"),
+                ("alpha", "alpha-page-2"): ([item("alpha-video", "alpha")], ""),
+                ("nested", ""): ([item("nested-video", "nested")], ""),
+                ("beta", ""): ([item("other-video", "beta")], ""),
+            }[parent, cursor]
+            return httpx.Response(200, json={"items": rows, "next_marker": next_marker})
+        assert path not in {"/adrive/v4/batch", "/adrive/v2/file/createWithFolders", "/v2/file/get_download_url"}, path
+        return await upstream(request)
+
+    async def keep_local(_id):
+        return None
+
+    prefix = "/api/netdisk-rapid/"
+    alpha = "https://www.alipan.com/s/fixture-share/folder/alpha"
+    beta = "https://www.aliyundrive.com/s/fixture-share/folder/beta"
+    whole = "https://www.aliyundrive.com/s/fixture-share"
+    database = tmp_path / "rapid.db"
+    async with native_app(tmp_path, monkeypatch, source_http, sdk, store=PersistentNetdiskRapidStore(database)) as (admin, runtime):
+        configured = await admin.put(prefix + "sources/aliyun", json={"values": synthetic_credentials(case.provider)})
+        assert configured.status_code == 200, configured.text
+        service = runtime.facade.task_service
+        monkeypatch.setattr(service, "_enqueue", keep_local)
+        monkeypatch.setattr(service.batch_worker, "enqueue_batch", keep_local)
+
+        async def list_refs(url, cid="0"):
+            response = await admin.post(prefix + "shares/list", json={"raw_url": url, "cid": cid})
+            assert response.status_code == 200, response.text
+            return {entry["ref"] for entry in response.json()["data"]["entries"]}
+
+        assert await list_refs(whole) == {"alpha", "beta"}
+        lists.clear()
+        assert await list_refs(alpha) == {"nested", "alpha-video"}
+        assert lists == [("alpha", ""), ("alpha", "alpha-page-2")]
+        assert await list_refs(beta) == {"other-video"}
+        assert await list_refs(alpha, "nested") == {"nested-video"}
+
+        lists.clear()
+        preview = await runtime.facade.preview_selection(raw_url=alpha, password=None, refs=["alpha"])
+        assert (preview.file_count, preview.total_bytes) == (2, 200)
+        assert lists == [("alpha", ""), ("alpha", "alpha-page-2"), ("nested", "")]
+
+        selection = {"raw_url": alpha, "refs": ["other-video"], "target_type": "115_normal", "target_cid": TARGET_CID}
+        rejected = await admin.post(prefix + "shares/selection", json=selection)
+        assert rejected.status_code == 400 and rejected.json()["error"]["code"] == "NATIVE_SELECTION_LOCATOR_NOT_FOUND"
+        foreign = await admin.post(prefix + "shares/list", json={"raw_url": alpha, "cid": "beta"})
+        assert foreign.status_code == 400 and foreign.json()["error"]["code"] == "NATIVE_SELECTION_LOCATOR_NOT_FOUND"
+
+        receipt = await admin.post(prefix + "shares/selection", json={**selection, "refs": ["alpha-video"]})
+        assert receipt.status_code == 202, receipt.text
+        task = await runtime.store.get_task(receipt.json()["data"][0]["task_id"])
+        assert (task.source_share_id, task.source_entry_ref, task.source_entry_path) == ("fixture-share", "alpha-video", "/alpha-video.mkv")
+        batch = await admin.post(prefix + "tasks", json={"source_type": "share_url", "raw_url": alpha, "target_type": "115_normal", "target_cid": TARGET_CID})
+        assert batch.status_code == 202, batch.text
+        reopened = PersistentNetdiskRapidStore(database)
+        secrets = TaskSecretService(store=RapidCredentialStore(reopened))
+        record = await reopened.get_batch(batch.json()["data"]["batch_id"])
+        task = await reopened.get_task(task.task_id)
+        assert (record.source_share_id, record.source_entry_ref, record.source_entry_path) == ("fixture-share", "alpha", "/")
+
+        provider = runtime.source_registry.get("aliyun")
+        wire = await provider._client()
+        async with secrets.lease(secret_ref=record.source_secret_ref, owner_type="batch", owner_id=record.batch_id, provider_id="aliyun") as secret:
+            assert secret.scope_root_ref == "alpha" and secret.password is None
+            lists.clear()
+            page = await provider.expand_selection(SourceLocator("aliyun", "fixture-share", "alpha", "/"), cursor=None, page_size=50, access_secret=secret)
+            assert {entry.entry_ref for entry in page.entries} == {"alpha-video", "nested-video"}
+            assert lists == [("alpha", ""), ("alpha", "alpha-page-2"), ("nested", "")]
+        async with secrets.lease(secret_ref=task.source_secret_ref, owner_type="task", owner_id=task.task_id, provider_id="aliyun") as secret:
+            assert secret.scope_root_ref == "alpha"
+            async with provider._credential_lease("share_read", None) as active:
+                lists.clear()
+                with pytest.raises(NetdiskRapidError) as missing:
+                    await wire.resolve(
+                        task=task, share_id="fixture-share", entry_ref="other-video", password=None, credential=active, scope_root_ref=secret.scope_root_ref
+                    )
+                assert missing.value.code == "NATIVE_SELECTION_LOCATOR_NOT_FOUND"
+                assert lists == [("alpha", ""), ("alpha", "alpha-page-2"), ("nested", "")]
+        assert upstream.copies == upstream.mkdir_calls == sdk.upload_calls == 0
+
+
 @pytest.mark.parametrize("case", NATIVE_RUNTIME_CASES, ids=lambda case: case.provider)
 @pytest.mark.parametrize("openlist_url", ["", "https://openlist.unreachable"])
 async def test_native_nine_sources_use_management_entry_and_115_cookie_once(tmp_path, monkeypatch, case, openlist_url):
@@ -136,6 +244,62 @@ async def test_native_nine_sources_use_management_entry_and_115_cookie_once(tmp_
             type(runtime.source_registry.get(provider)).__module__.startswith("services.netdisk_rapid.native.providers")
             for provider in runtime.source_registry.provider_ids()
         )
+
+
+async def test_aliyun_rejected_refresh_remains_actionable_after_restart_and_reauthorization(tmp_path, monkeypatch):
+    case = next(case for case in NATIVE_RUNTIME_CASES if case.provider == "aliyun")
+    server = NativeHTTPFakeServer(case)
+    sdk = NativePan115SDKBoundary(rapid_hit=True)
+    refresh_requests = []
+
+    async def source_http(request):
+        if request.url.host == "auth.alipan.com" and request.url.path == "/v2/account/token":
+            body = json.loads(request.content)
+            refresh_requests.append(body["refresh_token"])
+            if body["refresh_token"] == "synthetic-expired-refresh":
+                return httpx.Response(400, json={"code": "InvalidParameter.RefreshToken", "message": "private-response-detail"})
+            assert body["refresh_token"] == "synthetic-new-refresh"
+            return httpx.Response(200, json={"access_token": "synthetic-new-access", "refresh_token": "synthetic-rotated-refresh", "expires_in": 3600})
+        return await server(request)
+
+    db_path = tmp_path / "runtime.db"
+    for attempt in range(2):
+        async with native_app(tmp_path, monkeypatch, source_http, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+            if attempt == 0:
+                configured = await admin.put(
+                    "/api/netdisk-rapid/sources/aliyun",
+                    json={"values": {"refresh_token": "synthetic-expired-refresh", "access_token": "synthetic-old-access"}},
+                )
+                assert configured.status_code == 200
+            revision = (await runtime.credentials.get_account("aliyun")).credential_revision
+            rejected = await admin.post("/api/netdisk-rapid/shares/list", json={"raw_url": case.url})
+            assert rejected.status_code == 400
+            assert rejected.json()["error"]["code"] == "NATIVE_AUTH_REQUIRED"
+            assert "Reconnect the source account" in rejected.json()["error"]["message"]
+            assert all(secret not in rejected.text for secret in ("private-response-detail", "synthetic-expired-refresh", "synthetic-old-access"))
+            assert (await runtime.credentials.get_account("aliyun")).credential_revision == revision == 1
+            assert server.requests == []
+            assert await runtime.store.list_temp_resources(provider="aliyun") == ()
+            tasks, _ = await runtime.store.list_tasks(limit=100, cursor=None, status=None)
+            assert tasks == ()
+    assert refresh_requests == ["synthetic-expired-refresh"] * 2
+
+    async with native_app(tmp_path, monkeypatch, source_http, sdk, store=PersistentNetdiskRapidStore(db_path)) as (admin, runtime):
+        configured = await admin.put(
+            "/api/netdisk-rapid/sources/aliyun", json={"values": {"refresh_token": "synthetic-new-refresh", "access_token": "synthetic-new-access"}}
+        )
+        assert configured.status_code == 200
+        listing = await admin.post("/api/netdisk-rapid/shares/list", json={"raw_url": case.url})
+        assert listing.status_code == 200, listing.text
+        assert listing.json()["data"]["entries"][0]["ref"] == case.source_ref
+        assert (await runtime.credentials.get_account("aliyun")).credential_revision == 3
+        tasks, _ = await runtime.store.list_tasks(limit=100, cursor=None, status=None)
+        assert tasks == ()
+        assert await runtime.store.list_temp_resources(provider="aliyun") == ()
+    assert refresh_requests == ["synthetic-expired-refresh", "synthetic-expired-refresh", "synthetic-new-refresh"]
+    assert server.copies == server.mkdir_calls == 0
+    assert server.body_ranges == []
+    assert sdk.rapid_calls == [] and sdk.upload_calls == 0
 
 
 @pytest.mark.parametrize("provider_id", ["uc", "pikpak"])
