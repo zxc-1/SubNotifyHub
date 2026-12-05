@@ -7,6 +7,7 @@ import {
   draftFromSubscription,
   errorSections,
   patchBody,
+  serverErrors,
   sourceOptions,
   validateDraft,
   type FormContext,
@@ -288,6 +289,14 @@ describe('后端报的字段错误对到表单分区', () => {
         { path: 'whatever', message: '' },
       ]),
     ).toEqual(['files', 'schedule', 'target', 'quality', 'selection', 'other'])
+    expect(
+      serverErrors([
+        { path: 'policy.file_filter.min_bytes', message: '格式不对' },
+        { path: 'policy.file_filter.max_bytes', message: '不能小于 0' },
+      ]),
+    ).toEqual({
+      files: 'policy.file_filter.min_bytes：格式不对；policy.file_filter.max_bytes：不能小于 0',
+    })
   })
 })
 

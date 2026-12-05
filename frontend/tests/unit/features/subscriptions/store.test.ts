@@ -425,6 +425,42 @@ describe('写操作', () => {
     expect(store.list.map((s) => s.subscription_id)).toEqual(['sub_a', 'sub_c', 'sub_z'])
   })
 
+  it('新建：返回的订阅进缓存，带了第一轮就记成当前任务；结果未知再点同样的内容沿用同一个键', async () => {
+    const store = await withList()
+    const created = makeSubscription({
+      subscription_id: 'sub_b',
+      title: '风骚律师',
+      latest_job_id: null,
+    })
+    net.send.mockImplementationOnce(async (intent: WriteIntent) => {
+      intent.state = 'unknown'
+      throw new WriteOutcomeUnknownError(intent, new Error('断网'))
+    })
+    const body = { media_type: 'tv' as const, tmdb_id: 60059, title: '风骚律师' }
+    await expect(store.create(body, '风骚律师')).rejects.toBeInstanceOf(WriteOutcomeUnknownError)
+    serveWrites({
+      '/subscriptions': {
+        subscription: created,
+        initial_job: {
+          job_id: 'job_b1',
+          state: 'queued',
+          attempt_no: 1,
+          revision: 1,
+          created: true,
+        },
+      },
+    })
+    const result = await store.create(body, '风骚律师')
+    expect(net.send.mock.calls[1][0].key).toBe(net.send.mock.calls[0][0].key)
+    expect(result.subscription.subscription_id).toBe('sub_b')
+    expect(store.find('sub_b')).toMatchObject({
+      latest_job_id: 'job_b1',
+      latest_job_state: 'queued',
+    })
+    // 列表已读完、符合筛选：按 ID 插进去
+    expect(store.list.map((s) => s.subscription_id)).toEqual(['sub_a', 'sub_b', 'sub_c'])
+  })
+
   it('改自选来源后用返回的版本号更新订阅，再补读一次', async () => {
     const store = await withList()
     serveWrites({ '/sub_a/sources': { revision: 4, source: null } })

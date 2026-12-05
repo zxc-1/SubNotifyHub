@@ -24,6 +24,8 @@ import type {
   ManualSourceChange,
   ReceiptView,
   RefetchScope,
+  SubscriptionCreateBody,
+  SubscriptionCreateResult,
   SubscriptionPage,
   SubscriptionPatch,
   SubscriptionView,
@@ -483,6 +485,17 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
 
   const title = (sub: SubscriptionView) => subscriptionTitle(sub)
 
+  /** 新建（重复的回 409 SUBSCRIPTION_EXISTS；和已归档的一样时后端会恢复那一个）；带了第一轮就记成当前任务 */
+  async function create(
+    body: SubscriptionCreateBody,
+    workTitle: string,
+  ): Promise<SubscriptionCreateResult> {
+    const result = await sendTracked(subKey('create', 'new'), net.createIntent(body, workTitle))
+    const sub = upsert(result.subscription)
+    if (result.initial_job) applyRunReceipt(sub.subscription_id, result.initial_job)
+    return result
+  }
+
   async function run(sub: SubscriptionView): Promise<ReceiptView> {
     const receipt = await act('run', sub, net.runIntent(sub, title(sub)))
     applyRunReceipt(sub.subscription_id, receipt)
@@ -619,6 +632,7 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
     closeDetail,
     refresh,
     prefetch,
+    create,
     run,
     pause: lifecycleAction('pause'),
     resume: lifecycleAction('resume'),

@@ -483,16 +483,34 @@ const TOP_SECTIONS: Record<string, SectionKey> = {
   selection: 'selection',
 }
 
-/** 后端 422 的字段路径（describeMediaError 的 fields）对到表单分区，按出现顺序去重 */
+/** 后端 422 的一个字段路径（describeMediaError 的 fields）在表单的哪个分区 */
+export function sectionOf(path: string): SectionKey {
+  const [top, second] = path.split('.')
+  if (top === 'policy') return POLICY_SECTIONS[second ?? ''] ?? 'other'
+  return TOP_SECTIONS[top] ?? 'other'
+}
+
+/** 按出现顺序去重的分区 */
 export function errorSections(
   fields: ReadonlyArray<{ path: string; message?: string }>,
 ): SectionKey[] {
   const sections: SectionKey[] = []
   for (const { path } of fields) {
-    const [top, second] = path.split('.')
-    const section =
-      top === 'policy' ? (POLICY_SECTIONS[second ?? ''] ?? 'other') : (TOP_SECTIONS[top] ?? 'other')
+    const section = sectionOf(path)
     if (!sections.includes(section)) sections.push(section)
   }
   return sections
+}
+
+/** 后端 422 按分区合成表单上的错误：同一分区的字段说明用「；」连起来 */
+export function serverErrors(
+  fields: ReadonlyArray<{ path: string; message: string }>,
+): DraftErrors {
+  const errors: DraftErrors = {}
+  for (const field of fields) {
+    const section = sectionOf(field.path)
+    const text = `${field.path}：${field.message}`
+    errors[section] = errors[section] ? `${errors[section]}；${text}` : text
+  }
+  return errors
 }

@@ -21,9 +21,11 @@ import LoadMore from '@/features/media/components/LoadMore.vue'
 import MediaShell from '@/features/media/components/MediaShell.vue'
 import NativeUnavailable from '@/features/tasks/components/NativeUnavailable.vue'
 import { useMediaCapabilities } from '@/stores/mediaCapabilities'
+import type { SubscriptionCreateResult } from '@/types/media'
 import type { BatchAction } from './api'
 import BatchBar from './components/BatchBar.vue'
 import BatchRunDrawer from './components/BatchRunDrawer.vue'
+import NewSubscriptionDrawer from './components/NewSubscriptionDrawer.vue'
 import SubscriptionCard from './components/SubscriptionCard.vue'
 import { BATCH_LIMIT, EMPTY_FILTERS, useSubscriptionsStore, type ListFilters } from './store'
 import { batchEditSummary, subscriptionTitle, type BatchFailure } from './subscriptionView'
@@ -116,8 +118,24 @@ function clearFilters(): void {
   void store.setFilters({ ...EMPTY_FILTERS })
 }
 
+const newOpen = computed(() => route.query.new === '1')
+
 function openNew(): void {
   void router.replace({ query: { ...route.query, new: '1' } })
+}
+
+function closeNew(): void {
+  const query = { ...route.query }
+  delete query.new
+  void router.replace({ query })
+}
+
+function onCreated(result: SubscriptionCreateResult): void {
+  const title = subscriptionTitle(result.subscription)
+  toast.success(`已创建订阅：${title}${result.initial_job ? '，第一轮已进了队列' : ''}`)
+  void router.push(
+    `/admin/subscriptions/${encodeURIComponent(result.subscription.subscription_id)}`,
+  )
 }
 
 // ---- 批量 ----
@@ -473,5 +491,11 @@ onBeforeUnmount(() => {
       </template>
     </div>
     <BatchRunDrawer :batch-id="batchRunId" @close="closeBatchRun" />
+    <NewSubscriptionDrawer
+      v-if="ready && !readOnly"
+      :open="newOpen"
+      @close="closeNew"
+      @created="onCreated"
+    />
   </main>
 </template>

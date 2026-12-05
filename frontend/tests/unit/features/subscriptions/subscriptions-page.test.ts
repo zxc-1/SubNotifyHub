@@ -120,6 +120,17 @@ async function mountPage(url = '/admin/subscriptions') {
           props: ['batchId'],
           template: '<div data-test="batch-drawer">{{ batchId }}</div>',
         },
+        NewSubscriptionDrawer: {
+          props: ['open'],
+          emits: ['created', 'close'],
+          template: `<div v-if="open" data-test="new-drawer">
+            <button data-test="fake-created" @click="$emit('created', {
+              subscription: { subscription_id: 'sub_new', title: '绝命毒师', display_name: null },
+              initial_job: { job_id: 'job_new', state: 'queued', attempt_no: 1, revision: 1, created: true },
+            })" />
+            <button data-test="fake-close" @click="$emit('close')" />
+          </div>`,
+        },
       },
     },
   })
@@ -303,6 +314,25 @@ describe('订阅列表页', () => {
     expect(router.currentRoute.value.query.batch).toBe('job_batch')
     expect(w.find('[data-test="batch-drawer"]').text()).toBe('job_batch')
     expect(toast.success).toHaveBeenCalled()
+  })
+
+  it('新建：点按钮打开抽屉（地址带 ?new=1）；建好后关掉抽屉、跳到详情并提示第一轮进了队列', async () => {
+    subsState.list = [makeSubscription()]
+    const w = await mountPage()
+    expect(w.find('[data-test="new-drawer"]').exists()).toBe(false)
+    await w.find('[data-test="new"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.new).toBe('1')
+    await w.find('[data-test="fake-close"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.new).toBeUndefined()
+    await router.replace({ query: { new: '1' } })
+    await flushPromises()
+    await w.find('[data-test="fake-created"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/admin/subscriptions/sub_new')
+    expect(router.currentRoute.value.query.new).toBeUndefined()
+    expect(toast.success).toHaveBeenCalledWith('已创建订阅：绝命毒师，第一轮已进了队列')
   })
 
   it('订阅仍由 MediaHelp 管理时只读：写明原因，新建、运行全部、批量都点不了', async () => {

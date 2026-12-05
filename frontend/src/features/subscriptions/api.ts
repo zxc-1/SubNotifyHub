@@ -66,9 +66,10 @@ export interface CandidatesQuery extends CursorQuery {
   resource_kind?: 'share' | 'magnet' | 'unknown'
 }
 
+/** TMDB 搜索：类型必填（后端 routes_media_analysis.py 的 search_catalog），只回一页 */
 export interface CatalogQuery {
   query: string
-  media_type?: MediaType
+  media_type: MediaType
   year?: number
 }
 
