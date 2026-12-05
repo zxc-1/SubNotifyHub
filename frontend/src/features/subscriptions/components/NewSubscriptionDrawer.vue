@@ -532,6 +532,8 @@ onBeforeUnmount(reset)
 
     <template #footer>
       <div class="nsd-footer">
+        <!-- 第一步点作品卡片就往下走，没有按钮：写一句该怎么做，不留一条空栏 -->
+        <span v-if="step === 1" class="nsd-hint" data-test="step-hint">点一部作品继续</span>
         <button
           v-if="step > 1"
           type="button"
@@ -748,6 +750,10 @@ onBeforeUnmount(reset)
 }
 .nsd-spacer {
   flex: 1;
+}
+.nsd-hint {
+  font-size: var(--fs-sm);
+  color: var(--m-text-3);
 }
 @media (max-width: 768px) {
   .nsd-works {

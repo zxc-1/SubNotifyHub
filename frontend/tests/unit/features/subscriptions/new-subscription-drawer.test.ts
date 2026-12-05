@@ -101,6 +101,8 @@ describe('新建订阅抽屉', () => {
     const w = await open()
     expect(api.defaults).toHaveBeenCalledTimes(1)
     expect(current(w)).toBe('1')
+    // 第一步点作品卡片就往下走，底栏没有按钮：写一句该怎么做，不留一条空栏
+    expect(w.find('[data-test="step-hint"]').text()).toBe('点一部作品继续')
     await search(w, ' 绝命毒师 ')
     expect(api.catalogSearch).toHaveBeenCalledWith(
       { query: '绝命毒师', media_type: 'tv' },
@@ -116,6 +118,7 @@ describe('新建订阅抽屉', () => {
     await flushPromises()
     expect(api.catalogTitle).toHaveBeenCalledWith('tv', 1396, expect.any(AbortSignal))
     expect(current(w)).toBe('2')
+    expect(w.find('[data-test="step-hint"]').exists()).toBe(false)
     await w.find('[data-season="1"]').trigger('click')
     await w.find('[data-test="next"]').trigger('click')
     expect(current(w)).toBe('3')
