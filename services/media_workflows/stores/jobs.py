@@ -17,7 +17,7 @@ from services.media_workflows.db import Db, SqlTransaction
 from services.media_workflows.jobs.display import job_display
 from services.media_workflows.stores.events import EventStore, clean_event_text, timestamp, wall_time_ms
 from services.media_workflows.stores.job_effects import apply_file_counts, job_effects_in, retain_attempt_counts_in
-from services.media_workflows.stores.job_errors import ERROR_DEFAULTS, public_error
+from services.media_workflows.stores.job_errors import default_message, public_error
 from services.media_workflows.stores.job_views import (
     _column_filters,
     _decode_cursor,
@@ -95,7 +95,7 @@ def _lease_key(claim: JobClaim) -> tuple[str, int, int, str]:
 
 
 def _media_error(code: str, message: str | None = None) -> MediaWorkflowError:
-    return MediaWorkflowError(code, message or ERROR_DEFAULTS.get(code, code))
+    return MediaWorkflowError(code, message or default_message(code))
 
 
 def _maintenance_input(row: Row) -> dict:
@@ -613,7 +613,7 @@ class JobStore:
             now,
             _dump(result) if result is not None else None,
             error_code,
-            error_message or ERROR_DEFAULTS.get(error_code, error_code),
+            error_message or default_message(error_code),
             now if terminal else None,
             row["job_id"],
             row["revision"],

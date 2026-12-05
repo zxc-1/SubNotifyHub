@@ -172,7 +172,7 @@ class JobRunner:
                 if exc.code in {"LEASE_LOST", "TASK_TIMEOUT"}:
                     raise
                 if control:
-                    return JobOutcome(execution.job["state"], available_at_ms=self._clock() + self._heartbeat_ms, code=exc.code)
+                    return JobOutcome(execution.job["state"], available_at_ms=self._clock() + self._heartbeat_ms, code=exc.code, message=exc.message)
                 return read_error_outcome(execution, exc)
             except Exception:
                 if control:

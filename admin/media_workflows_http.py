@@ -12,6 +12,7 @@ from pydantic import PositiveInt
 
 from api.responses import ApiResponse, error_response, success_response
 from core import logging as logctx
+from domain.media_workflows.error_messages import user_message
 from domain.media_workflows.errors import MediaWorkflowError
 from domain.media_workflows.models import CommandContext
 
@@ -73,7 +74,8 @@ class MediaAPIRoute(APIRoute):
             try:
                 return await handler(request)
             except MediaWorkflowError as exc:
-                return error_response(exc.code, exc.message, details={**(exc.details or {}), "retryable": exc.retryable}, status_code=media_status(exc.code))
+                message = user_message(exc.code, exc.message)
+                return error_response(exc.code, message, details={**(exc.details or {}), "retryable": exc.retryable}, status_code=media_status(exc.code))
             except RequestValidationError as exc:
                 fields = [{"loc": list(e["loc"]), "type": e["type"]} for e in exc.errors()]
                 return error_response("VALIDATION_ERROR", "请求字段不符合合同", details={"fields": fields}, status_code=422)

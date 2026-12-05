@@ -1,14 +1,10 @@
-"""Default reasons for job error codes, and the {code, message} a job view shows."""
+"""The {code, message} a job view shows, read in Chinese whatever the handler recorded."""
 
+from domain.media_workflows.error_messages import default_message, user_message
 from services.media_workflows.stores.events import clean_event_text
 
-# 任务引擎自己记的错误码给人看的说明；处理程序可以自己传说明
-ERROR_DEFAULTS = {
-    "TASK_TIMEOUT": "任务执行超过了时间上限",
-    "OPERATION_OUTCOME_UNKNOWN": "已发出的操作结果不明，需要核对",
-    "JOB_HANDLER_UNAVAILABLE": "这类任务没有可用的处理程序",
-    "JOB_HANDLER_FAILED": "任务处理程序出错",
-}
+__all__ = ["default_message", "public_error", "recorded_error_code"]
+
 # 失败、部分完成却没记下错误码的任务（处理程序只回了状态），任务中心照样要能写出原因
 _UNRECORDED_ERRORS = {
     "failed": ("JOB_FAILED", "任务失败，没有记录具体原因"),
@@ -18,9 +14,14 @@ _UNRECORDED_CODES = frozenset(code for code, _ in _UNRECORDED_ERRORS.values())
 
 
 def public_error(state: str, code: str | None, message: str | None) -> dict | None:
-    """The {code, message} a job shows; failed and partially successful jobs always carry one."""
+    """The {code, message} a job shows; failed and partially successful jobs always carry one.
+
+    A recorded message is shown when it is Chinese; an English handler message, or none, reads as the code's
+    Chinese default (domain/media_workflows/error_messages.py), so a job never shows a bare code or English.
+    Applied when reading, so jobs recorded before keep working too.
+    """
     if code:
-        return {"code": code, "message": clean_event_text(message or code)}
+        return {"code": code, "message": clean_event_text(user_message(code, message))}
     if unrecorded := _UNRECORDED_ERRORS.get(state):
         return {"code": unrecorded[0], "message": unrecorded[1]}
     return None

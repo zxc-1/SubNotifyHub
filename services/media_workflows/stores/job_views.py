@@ -13,7 +13,7 @@ from services.media_workflows.jobs.display import job_display
 from services.media_workflows.jobs.step_labels import maintenance_operation_label, step_label
 from services.media_workflows.search.site_links import validated_site_entry
 from services.media_workflows.stores.events import clean_event_text, timestamp
-from services.media_workflows.stores.job_errors import public_error
+from services.media_workflows.stores.job_errors import default_message, public_error
 
 _OPEN_STEPS = frozenset({"pending", "running", "waiting"})
 _UNRESOLVED_RECEIPTS = frozenset({"dispatched", "unknown"})
@@ -150,7 +150,7 @@ def _step_view(step: Row, job_state: str, receipt_states: list[str], label: str 
         "state": closed_step_state(step["state"], job_state, receipt_states),
         "processed": _shown_processed(step["processed"], step["total"], checkpoint),
         "total": step["total"],
-        "error": {"code": step["error_code"]} if step["error_code"] else None,
+        "error": {"code": step["error_code"], "message": default_message(step["error_code"])} if step["error_code"] else None,
     }
 
 
