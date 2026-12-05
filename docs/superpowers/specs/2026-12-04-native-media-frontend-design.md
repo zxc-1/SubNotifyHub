@@ -111,7 +111,7 @@ frontend/src/
 - 不含密钥的写请求把键、方法、路径和请求体记进 `sessionStorage`（关标签页就清掉），刷新后页头提示「有 N 个操作结果未确认」，可以原样重发。带密码、验证码、分享链接的请求只记一句描述，刷新后只能提示去任务中心核对。
 - 现在 `main.ts` 每次切路由都调 `api.abortInflight()`，写请求发出后被取消，用户就不知道成没成。`RequestOptions.keepOnLeave`（#323 加的）让 `abortInflight` 跳过这个请求，媒体写请求一律带上。写请求超时改成 30 秒，超时按「结果未知」处理，不自动重发。
 - revision 跟着对象走：api 函数收整个对象（含 `revision`），不收裸 ID，调用处漏不了。回 409 `REVISION_CONFLICT` 时重新读对象，保留用户正在改的草稿，提示「已被其他操作修改」并列出服务端变了的字段，由用户决定覆盖还是放弃。订阅会被 TG、Forward、Rex、榜单同时改，这个提示会常见。
-- 202 只表示受理，返回 `{job_id, state, attempt_no, revision, created}`。`created=false` 表示同一任务已经在跑，提示「已有任务在跑，已关联」，不说「已开始」。做没做完只看任务状态。
+- 202 只表示受理，返回 `{job_id, state, attempt_no, revision, created}`。「立即运行」这类新建任务的请求回 `created=false` 表示同一任务已经在跑，提示「已有任务在跑，已关联」，不说「已开始」。重试、恢复、取消、改优先级改的是原任务，`created` 恒为 false，按动作各写各的（12-05 对真后端核对）。做没做完只看任务状态。
 - 错误按 `ApiError.code` 查 `errors.ts` 的表（API 规格 §8），给文案和动作：
   - `VALIDATION_ERROR`：按 `details` 里的字段路径标到对应表单项。
   - `REVISION_CONFLICT`、`IDEMPOTENCY_CONFLICT`：重新读取，见上。
@@ -223,7 +223,7 @@ MediaHelp 网页功能的新位置：
 1. 调度条：worker 占用、最早排队时间、过期租约数、待核实数（`/health`）；「暂停领取」「暂停定时」两个开关（`PATCH /queue`，带 `/health` 返回的 `queue_revision`）；更多菜单里放「清理僵尸任务」（`POST /jobs/cleanup-zombies`，要确认）。
 2. 需要处理：待人工确认、失败、部分完成，以及带待核实项的核实中任务。每张卡只给一个推荐动作，例如待人工确认的分析任务给「去整理页确认」。
 3. 进行中：按引擎分三道（媒体 / 秒传 / 去重），每张卡显示阶段和进度（`progress.phase`、`processed / total`、`unit`）。
-4. 排队：紧凑列表，显示 `queue_position`，可以改优先级（`PATCH /jobs/{id}/priority`，只对排队中和等待重试）。延后的任务（`view=delayed`）折叠在下面。
+4. 排队：紧凑列表，按 `view=queue` 的顺序显示序号，可以改优先级（`PATCH /jobs/{id}/priority`，只对排队中和等待重试）。延后的任务（`view=delayed`）折叠在下面。序号不用 `queue_position`：它只是读列表那一刻的值，改完优先级会和别的任务重号。`view=queue` 只给此刻能领取的，暂停领取时是空的，所以另外按状态读排队中和等待重试的任务，暂停时在排队区写明要恢复领取后才会开始（12-05 对真后端核对）。
 5. 历史：`view=history` 的表格，按类型、状态、来源、关键词筛选。
 
 点任一任务打开右侧详情：标题（`task_name`、类型、状态）、结果条、步骤时间线（`steps[]`）、`effects`、刷新和通知回执（每条有计数和分段，可重试的按回执自己的 revision 调 `POST /deliveries/{id}/retry`）、事件日志（`GET /jobs/{id}/events` 分页，可按级别筛选）、上下文（来源、操作人、可复制的 `trace_id`）、动作按钮（取消、重试、恢复、改优先级，全看 `actions`）。「恢复」要填原因，分析类任务可以选新的 `analysis_ref`。

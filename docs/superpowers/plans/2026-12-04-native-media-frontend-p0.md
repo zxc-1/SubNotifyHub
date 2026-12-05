@@ -182,6 +182,16 @@
 | T27 · 超时键 | c80ec9e7 | `task-settings`、`task-settings-form` 2 失败 | tasks 105 通过 |
 | 推送前 · e2e 断言 | 8352d8b4 | 全量 e2e 1 失败（夹具有执行中任务，「任务」多了读屏文字） | nav-native 3、全量 98 通过 |
 | T27 · 去掉退路 | c435cbf0 | `media-events` 1 失败（本机时钟快 10 秒时丢了刚发生的事件） | api + tasks + media 26 个文件 255 通过 |
+| 真实任务 · 回执提示 | cb1e2138 | `receipt` 3 失败；夹具里的重试回执改成后端真实的 `created=false` 后，`pending-writes-bar`、`job-drawer`、`task-center-page` 3 失败 | tasks + media 17 个文件 176 通过 |
+| 真实任务 · 排队序号 | 4ab7f892 | `board-components` 1 失败 | tasks 105 通过 |
+| 真实任务 · 误判延后 | c2c25042 | `store` 1 失败 | 26 通过 |
+| 真实任务 · 暂停时的排队 | 2e4364b5 | `store` 4 失败（3 个是调度台多了一个列表请求）；`board-components`、`task-center-page` 2 失败 | tasks 109 通过 |
+| 真实任务 · 调度条、历史表刷新 | e75d2bfa | `store` 3 失败 | tasks 112 通过 |
+| 真实任务 · 抽屉跟着结束 | 3c07b1a1 | `job-drawer` 2 失败 | tasks 114 通过 |
+| 真实任务 · 执行中上限 | 8f0631be | 4 个文件 5 失败 | tasks 118 通过 |
+| 真实任务 · 受理格颜色 | 17be5a2c | `job-presentation` 1 失败 | tasks + media 190 通过 |
+| 真实任务 · 未开始 | 5eb8f518 | `job-presentation` 1 失败 | 191 通过 |
+| 真实任务 · 事件状态中文 | 109adaff | `job-drawer` 1 失败 | 192 通过 |
 
 T15 收尾（12-05）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --coverage` 180 个文件 1985 通过，覆盖率语句 84.29%、分支 75.16%、函数 85.51%、行 86.2%（阈值 60）；`pnpm build` 通过；e2e 用 4183 端口临时配置、`VITE_BACKEND_URL=http://127.0.0.1:9`，chromium + mobile-chrome 92 通过（另 2 个是截图临时用例，已删）。
 
@@ -192,10 +202,17 @@ T15 收尾（12-05）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --cove
 T27 联调（12-05）：后端是 Codex 工作树的未提交代码，起在 18051、用临时库；前端从本工作树起 Vite 在 5183。没往 Codex 工作树写东西（按文件修改时间核对过，期间改动的文件都是 Codex 线程自己在改）。
 - 接口：登录和首次强制改密、能力表、`/health`、`/config`、`/task-center/{rapid,dedup}`、`/jobs` 四个视图、多状态和未知状态 422、`q`、`/deliveries`、`PATCH /queue`（暂停、同键重放、旧 revision 回 409、恢复）、`cleanup-zombies`、事件流。列表都带 `event_cursor`（B2）；库里有 15 条事件时 `after_event_id=0` 能全部读到，不带游标一条也不重放（B1）。
 - 界面（Playwright 脚本，不进 CI）：首页卡片、调度台、暂停和恢复领取、清理确认、历史搜索、投递记录、设置都正常，没有 4xx、5xx 和页面报错；只剩离开首页、整页跳转时浏览器自己取消的请求。
-- 造不出真实任务：维护任务不选目标时运行回 422，临时库里也没有网盘账号。任务卡、详情、取消、重试的流程仍只有夹具验证。
+- 造不出真实任务：维护任务不选目标时运行回 422，临时库里也没有网盘账号。任务卡、详情、取消、重试的流程这一轮只有夹具验证（第二轮用假 Emby 造出来了，见下）。
 - 联调发现并修了：B6 已可用，调度台列表请求从 9 个减到 4 个（0f09c996）；`/jobs` 有了 `q`，历史表加搜索（8555139d）；设置里 `kind.mode` 形式的超时键显示成英文（c80ec9e7）；设计第 8 节的命令里列表变量要写 JSON（334e93d5）；无游标退路去掉（c435cbf0）。
 
 12-05 推送前全量验证（c435cbf0）：`pnpm lint`、`pnpm typecheck` rc=0；`vitest run --coverage` 187 个文件 2117 通过，覆盖率语句 85.32%、分支 76.68%、函数 87.23%、行 87.17%；`pnpm build` 通过；e2e 用 4183 端口临时配置、`VITE_BACKEND_URL=http://127.0.0.1:9`，98 通过。
+
+真实任务联调（12-05 第二轮）：后端还是 Codex 工作树（起服务时 HEAD 是 908233ad），临时库，18051。假 Emby 是 `/tmp` 里的本机脚本，监听 18093，能切成正常、慢、失败、核实对不上四种。前端 Vite 5183，浏览器只放行本机请求。同时执行设成 1。造的任务是 MediaHelp 导入预览（不连外部）和维护任务「刷新海报」（连假 Emby）。没往 Codex 工作树写东西：期间新出的文件都是后端线程跑门禁、合并 main 留下的（`.mypy_cache`、`.hypothesis`、`__pycache__`、`artifacts/junit-*`），联调后端带 `PYTHONDONTWRITEBYTECODE=1`，数据都在临时目录。
+- 走了一遍：暂停领取时新建任务、改优先级、取消排队中的任务、恢复领取、执行中、失败、重试成功、取消执行中的任务、核实对不上进待人工确认、取消待人工确认的任务。
+- 查出 10 个前端问题，一个问题一个提交，都先 RED 后 GREEN（上表「真实任务」各行，原因写在各自的提交说明里）。最要紧的两个：暂停领取时排队区是空的（`view=queue` 只给此刻能领取的），这些任务没法取消、没法改优先级；详情抽屉里的任务完成或取消后一直写「排队中」「取消中」（任务移出调度台，等不到更大的 revision）。
+- 修完用脚本复验 16 项全部通过：暂停时排队区列出 3 个任务并写明已暂停；新建的不进延后；改完优先级序号是 1、2、3；取消、重试的提示是「已取消」「已重新排队」；取消后调度条排队数 3 → 2，历史表出现已取消；执行中写「1 / 1」；失败的「受理」格标红；重试成功后 0.5 秒内抽屉写完成，事件时间线到「任务结束：完成」；取消执行中的任务 20.2 秒后抽屉写已取消；操作事件写「已发出」「结果待核实」；待人工确认的任务能取消完。没有 4xx、5xx 和页面报错；两条 `ERR_ABORTED` 是抽屉连着重读两次，前一次被后一次取消（`superseded`），不是失败。
+- 和设计不一样的地方：设计 6.1 写排队显示 `queue_position`，改成按显示顺序标序号（4ab7f892）；202 回执的 `created` 只对新建任务有意义（cb1e2138）。设计文档这两处已同步改。
+- 推送前全量验证（109adaff）：`pnpm lint`、`pnpm typecheck` rc=0；`pnpm test:unit -- --coverage` 187 个文件 2135 通过，覆盖率语句 85.42%、分支 77.3%、函数 87.17%、行 87.3%；e2e 默认配置（4173 端口空着）、`VITE_BACKEND_URL=http://127.0.0.1:9`，98 通过。
 
 没按 TDD 走的地方：
 - `sse.ts` 解析器、`revision.ts`、TopBar / MediaShell 的接线先写了实现再跑测试，没有 RED。
@@ -212,3 +229,12 @@ T27 联调（12-05）：后端是 Codex 工作树的未提交代码，起在 180
 - `/jobs` 没有关键词参数：已补。后端加了 `q`，8555139d 用上了。
 - B1、B2、B6 都已在联调里确认（见上）。合同按 Codex 工作树的未提交代码重导过两次（SHA-256 2b6a655e → 735c7399，第二次只多了 `q`）。后端提交后再导一次，比对文件头的 SHA-256，不一样就重生成类型。
 - 不在 P0：等待人工确认的任务里，`analysis_ref` 和「去整理页确认」要等 P3 的整理页。
+
+后端缺口（12-05 真实任务联调查出，前端改不了，交给后端线程）：
+1. 失败的维护任务 `error` 是 null，原因只在 `result.failed[].code`（例如 `UPSTREAM_ERROR`）里，「需要处理」的卡片只能写「失败」。
+2. 任务结束以后 `steps[]` 还是 `running`（成功、失败、取消都这样），详情里的步骤一直写「进行中」。
+3. `progress.phase` 和步骤的 `key` 是内部标识（`maintenance:<job_id>:<hash>`、`maintenance_targets`），没有给人看的名字。
+4. MediaHelp 导入预览的 `task_name` 都是「旧数据导入预览」，几个并排时分不出是哪个旧实例。
+5. 给人看的英文：`services/media_workflows/stores/jobs.py` 第 45～50 行的 `_ERROR_DEFAULTS`（例如 `OPERATION_OUTCOME_UNKNOWN` 的 "A dispatched operation must be reconciled"）、第 834 行重试事件的 "New execution attempt queued"。
+6. 建议：`/health` 直接给同时执行上限。现在 `worker.active` 是 worker 循环数，比同时执行数多一个（留给取消、核实），前端只好另读 `/config`（8f0631be）。
+7. 取消待人工确认的任务时核实又失败，任务退回待人工确认，`cancel_requested_at` 还留着、复核完会取消；但 JobView 不带这个标记，界面没法告诉用户「已请求取消」。
