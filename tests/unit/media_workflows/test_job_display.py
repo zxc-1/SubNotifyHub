@@ -46,7 +46,7 @@ async def test_queue_and_history_show_frozen_names_and_business_types_after_reop
         await db.close()
 
 
-def test_legacy_previews_name_the_instance_they_read():
+async def test_legacy_previews_name_the_instance_they_read():
     """几个旧实例的导入预览并排时，靠任务名里的实例名区分。"""
     from services.media_workflows.jobs.display import job_display
 

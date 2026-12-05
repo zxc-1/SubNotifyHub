@@ -84,7 +84,7 @@ async def test_finished_jobs_show_their_open_steps_closed_but_keep_stored_states
         await store.close()
 
 
-def test_open_step_states_close_by_receipt_first_then_by_the_job_outcome():
+async def test_open_step_states_close_by_receipt_first_then_by_the_job_outcome():
     from services.media_workflows.stores.job_views import closed_step_state
 
     assert closed_step_state("running", "running", []) == "running"
