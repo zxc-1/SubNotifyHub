@@ -20,11 +20,17 @@ PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .ven
 
 迁移带校验和。库升级以后，旧版本代码读到比自己多的版本记录，会报「迁移版本或校验和不匹配」并拒绝使用这个库。所以升级后要回滚镜像时，媒体库和同目录的 `keyring.json` 要一起恢复到升级前的备份；只撤回 STRM 地址按下面「回滚和排查」的回滚计划做，不用恢复库。升级正式库之前，先把正式库和 keyring 只读拷一份，用目标版本对副本跑 `check` 和 `apply`，确认 001～004 的校验和对得上、只列出待执行的迁移。
 
+`apply` 和 `restore` 要先停服务：它们拿 DB 同目录 `<库名>.maintenance.lock` 的独占锁，服务（或别的维护命令）开着库时直接报 `MEDIA_RUNTIME_ACTIVE`，不会边跑边改。有待执行的迁移时，`apply` 先在 DB 同目录的 `backups/` 下写一批备份再迁移：按当前版本校验过的库副本、同目录的 `keyring.json`（保留 0400 / 0600 权限）和带两份文件 SHA-256、迁移前后版本的 `manifest.json`，输出里的 `backup` 就是这批的目录；已是最新版本时不写。要回滚镜像，停服务后用目标版本的 `restore` 换回这一批：先核对清单、库副本版本、密钥环能解开库里每条凭据，再把当前的库（连同 `-wal`、`-shm`）和密钥环挪进 `backups/replaced-<时间>/`，换上备份，然后再启动旧镜像。`backups/` 里有密钥环副本，按密钥同等保密，保留期内不要删。
+
+第一次从 11-30 镜像（库在 004）升级时，除了 `apply` 自动写的这一批，再在停服务后把整个 `/data/media_workflows` 目录（库、`-wal`、`keyring.json`、网页登录会话）另拷一份。11-30 镜像没有 `restore`：回滚时用新版本的 `restore` 换回，或者把整目录拷回去，再启动 11-30 镜像。
+
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate check --db /data/media_workflows/runtime.db
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate backup --db /data/media_workflows/runtime.db --output /secure-backups/media-20261129/runtime.db
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate apply --db /data/media_workflows/runtime.db
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate check --db /data/media_workflows/runtime.db
+# 回滚镜像前（服务已停）：换回 apply 写的那一批
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate restore --db /data/media_workflows/runtime.db --backup /data/media_workflows/backups/<apply 输出的批次目录>
 ```
 
 新库创建密钥环后执行检查。已有库使用原件，数据库加密记录所引用的密钥必须存在。备份数据库时另备份 DB 同目录的 `keyring.json`，保留 0400 或 0600 文件权限，按备份批次关联两份文件。恢复演练把密钥环放到隔离备份 DB 的同目录，在启动服务前检查 schema 与 keyring。保密存储密钥副本和旧 STRM 原件，报告仅记录校验结果及版本。[迁移 CLI](../../../tools/media_workflows_migrate.py) · [密钥环实现](../../../integrations/media_workflows/secret_vault.py)

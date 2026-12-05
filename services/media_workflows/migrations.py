@@ -83,6 +83,18 @@ def _version(conn: sqlite3.Connection, scripts: list[tuple[str, str]], *, migrat
     return len(rows)
 
 
+def recorded_version(path: Path) -> int:
+    """How many of the known migrations a database file has applied; 0 for an empty file.
+
+    Rows this code does not know, changed checksums and schema drift raise MEDIA_SCHEMA_MISMATCH, as in check and apply.
+    """
+    scripts = _scripts()
+    try:
+        return read_snapshot(Path(path), lambda conn: _version(conn, scripts, migrating=True))
+    except (OSError, sqlite3.DatabaseError) as exc:
+        raise _mismatch("无法读取媒体数据库结构") from exc
+
+
 def _validate(conn: sqlite3.Connection, scripts: list[tuple[str, str]]) -> None:
     if _version(conn, scripts, migrating=False) != len(scripts):
         raise _required()
@@ -180,8 +192,16 @@ async def apply_migrations(path: Path) -> MigrationReport:
     return await asyncio.to_thread(_apply, Path(path))
 
 
+def _backup_version(conn: sqlite3.Connection, scripts: list[tuple[str, str]]) -> int:
+    # Any version this code knows: the database to back up before an upgrade is, by definition, behind it.
+    version = _version(conn, scripts, migrating=False)
+    if version >= 4:
+        _validate_data(conn)
+    return version
+
+
 def backup_database(path: Path, output: Path) -> None:
-    """Publish a consistent SQLite backup without replacing an existing file."""
+    """Publish a consistent SQLite backup without replacing an existing file; any known migration version is accepted."""
     if not path.is_file():
         raise _required()
     scripts = _scripts()
@@ -189,16 +209,19 @@ def backup_database(path: Path, output: Path) -> None:
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".media-backup-") as temp:
         staged = Path(temp) / "backup.db"
 
-        def backup_snapshot(src: sqlite3.Connection) -> None:
-            _validate(src, scripts)
+        def backup_snapshot(src: sqlite3.Connection) -> int:
+            version = _backup_version(src, scripts)
             with closing(sqlite3.connect(staged)) as dest:
                 src.backup(dest)
                 dest.execute("PRAGMA journal_mode=DELETE")
+            return version
 
         try:
-            read_snapshot(path, backup_snapshot)
-        except sqlite3.DatabaseError as exc:
+            version = read_snapshot(path, backup_snapshot)
+            copied = read_snapshot(staged, lambda conn: _backup_version(conn, scripts))
+        except (OSError, sqlite3.DatabaseError) as exc:
             raise _mismatch("无法备份媒体数据库结构") from exc
-        _check(staged)
+        if copied != version:
+            raise _mismatch("备份出来的媒体数据库版本和原库不一致")
         staged.chmod(0o600)
         os.link(staged, output)

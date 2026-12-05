@@ -44,6 +44,11 @@ def _db_path(path: str | Path) -> Path:
     return result
 
 
+def keyring_path(db_path: str | Path) -> Path:
+    """The keyring a media database uses: keyring.json in the database's own directory."""
+    return _db_path(db_path).with_name(_KEYRING_NAME)
+
+
 def _read_keyring(path: Path) -> Keyring:
     # Keyring(path) may change file permissions. Load the same format through
     # from_keys so runtime checks preserve the original file permissions.
