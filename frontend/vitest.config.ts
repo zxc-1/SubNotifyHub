@@ -23,6 +23,7 @@ export default mergeConfig(
         include: [
           'src/api/client.ts',
           'src/api/media/cooldown.ts',
+          'src/api/media/directories.ts',
           'src/api/media/errors.ts',
           'src/api/media/events.ts',
           'src/api/media/idempotency.ts',
@@ -56,6 +57,7 @@ export default mergeConfig(
           'src/features/hotlist/store.ts',
           'src/features/media/byteSize.ts',
           'src/features/media/components/ByteSize.vue',
+          'src/features/media/components/CloudDirPicker.vue',
           'src/features/media/components/CronField.vue',
           'src/features/media/components/ErrorDetail.vue',
           'src/features/media/components/JobStatus.vue',

@@ -1,6 +1,6 @@
 // features/subscriptions/api.ts —— 订阅页用到的原生媒体接口
 // 后端：admin/routes_media_subscriptions.py、routes_media_subscription_lifecycle.py、routes_media_catalog.py、
-// routes_media_search.py、routes_media_cloud_accounts.py、routes_media_strm.py，都挂在 /api/media。
+// routes_media_search.py、routes_media_strm.py，都挂在 /api/media。网盘账号和目录在 api/media/directories.ts。
 // 写请求一律走意图对象（幂等键、结果未知），见 api/media/request.ts；DELETE 的版本号放查询参数（不带请求体）；
 // 带分享链接或密码的请求标成敏感，结果未知时只记描述、不落盘请求体。
 import type { ApiClient } from '@/api/client'
@@ -14,8 +14,6 @@ import type {
   CatalogSeason,
   CatalogTitle,
   CleanupPreview,
-  CloudAccountView,
-  DirPage,
   JobReceipt,
   ManualSourceChange,
   ManualSourcesView,
@@ -74,12 +72,6 @@ export interface CatalogQuery {
   year?: number
 }
 
-export interface DirectoriesQuery extends CursorQuery {
-  binding_id: string
-  parent_id: string
-  include_files?: boolean
-}
-
 export interface SourceInput {
   url: string
   password?: string | null
@@ -136,10 +128,6 @@ export function subscriptionsApi(api: ApiClient) {
       get<SubscriptionRecommendations>(`/subscriptions/discover/${collection}`, { page }, signal),
     videoExtensions: (signal?: AbortSignal) =>
       get<string[]>('/subscriptions/video-extensions', undefined, signal),
-    cloudAccounts: (signal?: AbortSignal) =>
-      get<CloudAccountView[]>('/cloud-accounts', undefined, signal),
-    directories: (query: DirectoriesQuery, signal?: AbortSignal) =>
-      get<DirPage>('/directories', { ...query }, signal),
     strmProfiles: (query: CursorQuery = {}, signal?: AbortSignal) =>
       get<StrmProfilePage>('/strm-profiles', { ...query }, signal),
     ...subscriptionIntents,

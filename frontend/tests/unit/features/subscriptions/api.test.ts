@@ -53,7 +53,7 @@ describe('订阅接口：读', () => {
     ])
   })
 
-  it('搜索预览按任务 ID 读汇总和候选；作品、热门、默认值、账号、目录、STRM 配置、后缀各走各的接口', async () => {
+  it('搜索预览按任务 ID 读汇总和候选；作品、热门、默认值、STRM 配置、后缀各走各的接口', async () => {
     const client = fakeClient()
     const api = subscriptionsApi(client as unknown as ApiClient)
     await api.searchSummary('job_1')
@@ -63,8 +63,6 @@ describe('订阅接口：读', () => {
     await api.catalogSeason(1396, 0)
     await api.discover('popular-tv', 2)
     await api.defaults()
-    await api.cloudAccounts()
-    await api.directories({ binding_id: 'b1', parent_id: '0', cursor: null })
     await api.strmProfiles({ limit: 200 })
     await api.videoExtensions()
     await api.batchRunItems('job_batch', 'c2')
@@ -76,8 +74,6 @@ describe('订阅接口：读', () => {
       ['/api/media/catalog/tv/1396', { season: 0 }],
       ['/api/media/subscriptions/discover/popular-tv', { page: 2 }],
       ['/api/media/subscription-defaults', undefined],
-      ['/api/media/cloud-accounts', undefined],
-      ['/api/media/directories', { binding_id: 'b1', parent_id: '0', cursor: null }],
       ['/api/media/strm-profiles', { limit: 200 }],
       ['/api/media/subscriptions/video-extensions', undefined],
       ['/api/media/subscriptions/batch-runs/job_batch/items', { cursor: 'c2', limit: 50 }],
