@@ -21,6 +21,7 @@ from typing import Any, Optional, Tuple
 
 import httpx
 
+from core.log_helper import log_helper
 from core.logging import get_biz_logger
 from core.suppress import suppress
 from ports.settings_provider import get_settings
@@ -67,6 +68,67 @@ class HDHiveSignedAuthContext:
     cookies: dict[str, str]
     bind_token: str
     user_id: str
+
+
+class _LoginPageNotRecognized(Exception):
+    """预热 GET /login 拿到的不是 HDHive 的登录页：这次不发账号密码。换指纹只影响登录请求本身，重试也一样，整次登录直接结束。"""
+
+    def __init__(self, reason: str, *, hint: str, status_code: int | None = None, error: BaseException | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.hint = hint
+        self.status_code = status_code
+        self.error = error
+
+
+# 最近一次登录因为登录页不对而没发账号密码的说明；会话建不起来时拿来告诉用户（每次登录开始时清空）
+_login_block_reason = ""
+
+_CLOUDFLARE_CHALLENGE_MARKERS = ("/cdn-cgi/challenge-platform/", "cf-chl", "Just a moment...")
+_CLOUDFLARE_HINT = "这是网站开的人机验证，机器人过不去，暂时只能在浏览器里用 HDHive"
+
+
+def login_block_reason() -> str:
+    return _login_block_reason
+
+
+def _check_site_hint() -> str:
+    return f"用浏览器打开 {HDHIVE_BASE_URL} 确认网站正常后重试"
+
+
+def _login_page_refusal(response: httpx.Response) -> tuple[str, str] | None:
+    """预热拿到的像不像 HDHive 的登录页，不像就返回（原因，建议）。
+
+    HDHive 是 Next.js 应用，登录走 Server Action，真登录页一定引用 /_next/ 的脚本；停放页、
+    Cloudflare 人机验证页、报错页都没有，这时发了账号密码也登录不了，只会把它们交给别人。
+    """
+
+    status = int(response.status_code)
+    text = response.text or ""
+    challenged = str(response.headers.get("cf-mitigated") or "").strip().lower() == "challenge"
+    if challenged or (status in (403, 429, 503) and any(marker in text for marker in _CLOUDFLARE_CHALLENGE_MARKERS)):
+        return f"被 Cloudflare 人机验证挡住（HTTP {status}）", _CLOUDFLARE_HINT
+    if not 200 <= status < 300:
+        return f"登录页返回 HTTP {status}", _check_site_hint()
+    if "/_next/" not in text:
+        return "打开的不是 HDHive 的登录页（页面里没有 /_next/ 脚本，域名可能已停放或换了）", _check_site_hint()
+    return None
+
+
+@log_helper
+def _report_login_page_blocked(blocked: _LoginPageNotRecognized, *, username: str) -> None:
+    global _login_block_reason
+    _login_block_reason = f"{blocked.reason}，没有发登录请求。建议：{blocked.hint}"
+    error_fields: dict[str, Any] = {}
+    if blocked.error is not None:
+        error_fields = {"错误类型": type(blocked.error).__name__, "错误": str(blocked.error)}
+    biz.fail(
+        f"❌ HDHive 登录页不对：{blocked.reason}。为了不把账号密码发到别的网站，没有发登录请求。建议：{blocked.hint}。",
+        用户=username,
+        地址=f"{HDHIVE_BASE_URL}/login",
+        状态码=blocked.status_code,
+        **error_fields,
+    )
 
 
 def _token_cookie_name() -> str:
@@ -271,21 +333,19 @@ def _do_login_once_with_bind_token(
     cookies_out: dict[str, str] = {}
 
     with httpx.Client(headers=headers, timeout=timeout_sec, follow_redirects=False) as c:
+        # 预热页认不出是 HDHive 的登录页就不发账号密码（停放页、Cloudflare 人机验证页、打不开）
         try:
-            _ = c.get(
+            preheat = c.get(
                 f"{HDHIVE_BASE_URL}/login",
                 params={"redirect": redirect_path},
                 headers={"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"},
             )
         except Exception as e:
-            # Preheat is best-effort: proceed to POST anyway.
-            biz.warn(
-                "⚠️ HDHive 登录预热失败：无法 GET /login 获取 csrf cookie，将继续尝试登录（可能失败）。建议：检查网络/代理/站点可达性。",
-                用户=username,
-                动作ID前缀=str(action_id)[:10] + "…",
-                错误类型=type(e).__name__,
-                错误=str(e),
-            )
+            raise _LoginPageNotRecognized(f"登录页打不开（{type(e).__name__}）", hint=_check_site_hint(), error=e) from e
+        refusal = _login_page_refusal(preheat)
+        if refusal:
+            reason, hint = refusal
+            raise _LoginPageNotRecognized(reason, hint=hint, status_code=int(preheat.status_code))
 
         resp = c.post(
             f"{HDHIVE_BASE_URL}/login",
@@ -412,6 +472,8 @@ def _do_login_with_bind_token(
     Returns (token, cookies, bind_token). Token may be None.
     """
 
+    global _login_block_reason
+    _login_block_reason = ""
     s = get_settings()
     timeout = float(getattr(s, "HDHIVE_LOGIN_TIMEOUT_SEC", 20.0) or 20.0)
     timeout = max(8.0, min(timeout, 60.0))
@@ -430,16 +492,20 @@ def _do_login_with_bind_token(
 
         strategies = _build_login_strategies(prefer_fp=prefer_fp, redirect_path=redirect_path)
         for idx, st in enumerate(strategies, start=1):
-            token, cookies, bind_token, diag = _do_login_once_with_bind_token(
-                username=username,
-                password=password,
-                action_id=action_id,
-                action_id_source=(action_id_source + ("_force" if force_refresh else "")),
-                router_tree_kind=str(st["router_tree_kind"]),
-                ua_kind=str(st["ua_kind"]),
-                redirect_path=str(st["redirect_path"]),
-                timeout_sec=timeout,
-            )
+            try:
+                token, cookies, bind_token, diag = _do_login_once_with_bind_token(
+                    username=username,
+                    password=password,
+                    action_id=action_id,
+                    action_id_source=(action_id_source + ("_force" if force_refresh else "")),
+                    router_tree_kind=str(st["router_tree_kind"]),
+                    ua_kind=str(st["ua_kind"]),
+                    redirect_path=str(st["redirect_path"]),
+                    timeout_sec=timeout,
+                )
+            except _LoginPageNotRecognized as blocked:
+                _report_login_page_blocked(blocked, username=username)
+                return None, {}, ""
             last_diag = diag
             if token:
                 # Learn successful fingerprint.

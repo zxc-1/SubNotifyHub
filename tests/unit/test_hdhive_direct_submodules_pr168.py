@@ -53,6 +53,8 @@ def _load_hdhive_handlers_with_stale_package_aliases(monkeypatch) -> tuple[Modul
 
     url_patterns_module = ModuleType("tg_bot.common.url_patterns")
     url_patterns_module.is_hdhive_url = lambda url: url.startswith("https://hdhive")
+    # 和真实实现一样：不认识的域名返回 None，处理器原样用传进来的地址
+    url_patterns_module.canonical_hdhive_url = lambda _url: None
 
     auth_module = ModuleType("tg_bot.features.hdhive.auth")
     auth_module.have_credentials = lambda: True
