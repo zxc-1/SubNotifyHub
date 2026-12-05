@@ -43,6 +43,8 @@ async function mountAt(
       '/admin/tasks',
       '/admin/tasks/deliveries',
       '/admin/tasks/settings',
+      '/admin/subscriptions',
+      '/admin/subscriptions/:id',
     ].map((p) => ({ path: p, component: Stub })),
   })
   await router.push(path)
@@ -60,6 +62,24 @@ beforeEach(() => {
   health.mockReset()
   health.mockResolvedValue({ job_counts: {} })
   _resetMediaJobActivityForTest()
+})
+
+describe('MediaShell · 原生订阅可用', () => {
+  it('媒体组第一个标签是「订阅」，详情页也亮它', async () => {
+    capabilities.mockResolvedValue({
+      enabled: true,
+      subscription_backend: 'native',
+      features: { subscriptions: { available: true, reason: null, actions: [] } },
+    })
+    const wrapper = await mountAt('/admin/subscriptions/sub_1')
+    expect(wrapper.findAll('.media-tabs-primary a').map((t) => t.text())).toEqual([
+      '订阅',
+      '榜单',
+      '重复清理',
+      '入库监控',
+    ])
+    expect(wrapper.find('.media-tabs-primary a.is-current').text()).toBe('订阅')
+  })
 })
 
 describe('MediaShell · 原生后端可用', () => {

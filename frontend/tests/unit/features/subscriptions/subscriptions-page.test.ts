@@ -316,6 +316,33 @@ describe('订阅列表页', () => {
     expect(toast.success).toHaveBeenCalled()
   })
 
+  it('从命令面板来（地址带 ?runAll=1）：去掉这个参数并先确认，确认了才运行；只读时不问', async () => {
+    subsState.list = [makeSubscription()]
+    subs.runAll.mockResolvedValue({
+      job_id: 'job_batch',
+      state: 'queued',
+      attempt_no: 1,
+      revision: 1,
+      created: true,
+    })
+    confirm.mockResolvedValueOnce(true)
+    const w = await mountPage('/admin/subscriptions?runAll=1')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.query.runAll).toBeUndefined()
+    expect(subs.runAll).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.query.batch).toBe('job_batch')
+    w.unmount()
+
+    caps.subscriptionBackend = 'mediahelp'
+    confirm.mockClear()
+    const v = await mountPage('/admin/subscriptions?runAll=1')
+    await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(router.currentRoute.value.query.runAll).toBeUndefined()
+    v.unmount()
+  })
+
   it('新建：点按钮打开抽屉（地址带 ?new=1）；建好后关掉抽屉、跳到详情并提示第一轮进了队列', async () => {
     subsState.list = [makeSubscription()]
     const w = await mountPage()

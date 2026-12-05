@@ -254,6 +254,19 @@ watch(
   { immediate: true },
 )
 
+// 命令面板的「运行全部启用的订阅」带 ?runAll=1 过来：去掉参数，照常先确认（只读时不问）
+watch(
+  [ready, () => route.query.runAll] as const,
+  async ([ok, runAll]) => {
+    if (!ok || runAll !== '1') return
+    const query = { ...route.query }
+    delete query.runAll
+    await router.replace({ query })
+    if (!readOnly.value) await onRunAll()
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
   void caps.load()
   clock = setInterval(() => (now.value = Date.now()), CLOCK_TICK_MS)

@@ -16,6 +16,8 @@ const useFakeCaps = defineStore('caps-page-test', () => ({
   ...toRefs(caps),
   load: capsLoad,
   refresh: capsLoad,
+  // 页头按它决定媒体组有没有「订阅」；任务中心的用例用不到
+  feature: () => ({ available: false, reason: null, actions: [] }),
 }))
 vi.mock('@/stores/mediaCapabilities', () => ({ useMediaCapabilities: () => useFakeCaps() }))
 

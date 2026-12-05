@@ -101,6 +101,57 @@ describe('TopBar · 主导航', () => {
     wrapper.unmount()
   })
 
+  it('原生订阅可用时「媒体」默认进订阅；命令面板多「打开订阅」「新建订阅」「运行全部启用的订阅」', async () => {
+    capabilities.mockResolvedValue({
+      enabled: true,
+      subscription_backend: 'native',
+      features: { subscriptions: { available: true, reason: null, actions: [] } },
+    })
+    const wrapper = await mountTopBar()
+    const media = wrapper.findAll('#mainNav a').find((a) => a.text() === '媒体')
+    expect(media?.attributes('href')).toBe('/admin/subscriptions')
+    const ids = registered.map((c) => c.id)
+    expect(ids).toEqual(
+      expect.arrayContaining(['go-subscriptions', 'new-subscription', 'run-all-subscriptions']),
+    )
+    registered.find((c) => c.id === 'go-subscriptions')?.action()
+    registered.find((c) => c.id === 'new-subscription')?.action()
+    registered.find((c) => c.id === 'run-all-subscriptions')?.action()
+    expect(push.mock.calls.map(([to]) => to)).toEqual([
+      '/admin/subscriptions',
+      '/admin/subscriptions?new=1',
+      '/admin/subscriptions?runAll=1',
+    ])
+    wrapper.unmount()
+    expect(unregister).toHaveBeenCalledTimes(2)
+  })
+
+  it('订阅仍由 MediaHelp 管理时只给「打开订阅」；没有原生订阅时都不给、「媒体」进重复清理', async () => {
+    capabilities.mockResolvedValue({
+      enabled: true,
+      subscription_backend: 'mediahelp',
+      features: { subscriptions: { available: true, reason: null, actions: [] } },
+    })
+    const wrapper = await mountTopBar()
+    const ids = registered.map((c) => c.id)
+    expect(ids).toContain('go-subscriptions')
+    expect(ids).not.toContain('new-subscription')
+    expect(ids).not.toContain('run-all-subscriptions')
+    wrapper.unmount()
+    registered.length = 0
+    setActivePinia(createPinia())
+    capabilities.mockResolvedValue({ enabled: true, subscription_backend: 'native', features: {} })
+    const v = await mountTopBar()
+    expect(registered.some((c) => c.id.includes('subscription'))).toBe(false)
+    expect(
+      v
+        .findAll('#mainNav a')
+        .find((a) => a.text() === '媒体')
+        ?.attributes('href'),
+    ).toBe('/admin/dedup')
+    v.unmount()
+  })
+
   it('原生不可用时不加这条命令', async () => {
     capabilities.mockRejectedValue(new ApiError('Not Found', 404, 'NOT_FOUND'))
     const wrapper = await mountTopBar()
