@@ -11,6 +11,7 @@
 - 合并后全量里挂的 `test_bot_admitted_share_flows` 是本分支用例混用真假时钟（ba013102 修，探针复现）；7 个 Hypothesis「生成太慢」是机器负载 35–43 造成的，单独重跑全过。
 - 原生 OpenAPI 地址只认 re0.me（6f107f31）：停放的 hdhive.com 收不到应用密钥和令牌。
 - #337 和本分支之间还有一处语义冲突：#337 的 `frontend/src/types/media.generated.ts` 文件头记的合同 SHA 是 735c7399，本分支导出的是 4a7d98d3，两边都进 main 后 `tests/contract/test_native_media_frontend_types_contract.py` 会失败。#344 合并后，#337 合进新 main 并重新生成类型，前端门禁和这条契约测试都过了再合。
+- 结果：#344 于 12-06 squash 进 main（5fd9b159）；#337 合进新 main、按新合同重生成类型，另修了合在一起才失败的仓库级 fetch 契约测试（`api/media/events.ts` 列为有意的例外，store 里两个函数改名），PR CI 和 force_full（17598 passed）都过了，12-06 squash 进 main（d87621ae）。
 
 ## 逐项做法
 
@@ -24,8 +25,14 @@
 | R6a | 迁移带校验和，回滚要把库和 `keyring.json` 一起恢复 | `apply` 先拿独占维护锁，有待执行迁移时先写一批备份：库副本 + `keyring.json`（保留权限）+ 带 SHA-256 的清单；新增 `restore` 命令，校验成对、库副本版本已知、密钥环能解开库里的凭据后，在停机状态下换回。这次升级另按手册停机整目录拷贝 | 完成 ea1562eb |
 | R6b | 热榜两张表和热榜新功能（每轮上限、Emby 跳过、黑名单、TMDB 榜单、运行记录）不受开关控制，默认路径比 main 多读写 | 新增重启生效的 `HOTLIST_AUTOMATION_ENABLED`，默认关。关时不建这两张表、不读黑名单、不写运行记录、不出 TMDB 榜单、自动化接口回 404，默认路径和 main 一致 | 完成 7b8a383c、07276960 |
 | R6c | 原生登录（Forward / Rex 走原生时）用自己的限流器：按直连 IP、10 次 / 300 秒、键满了新用户一律 429，没接 #323 | 改用 main 的 `LoginGuard`：按可信代理取 IP、5 次 / 600 秒、先记失败再校验密码、MediaHelp 以外的原因不计失败、限流回 `LOGIN_RATE_LIMITED` + 通知节流；删掉自带的限流器 | 完成 f9c14ef9 |
-| R6d | B9（订阅海报）/ B12（造数据命令）没做 | 按 12-05 定的方案做；#344、#337 合并后从新 main 开分支和草稿 PR，合并要点名 | 待做 |
+| R6d | B9（订阅海报）/ B12（造数据命令）没做 | 按 12-05 定的方案做；#344、#337 合并后从新 main 开分支和草稿 PR，合并要点名 | 完成，分支 `feat/native-media-subscription-artwork`（a41ddbdd、79128390、6b31891a、87bba427、0f811636），见下节；合并要点名 |
 | R7 | `test_organization_absolute_paths.py::test_absolute_rule_executes_from_cloud_root_and_freezes_root[move]` 偶发 | 原因：`_components` 用真时钟、租约 1 秒，满载时进程停顿超过 1 秒心跳来不及续，租约过期后任务停在 reconciling。探针（第一次 move 前 `time.sleep(1.2)`）让原代码 [copy] / [move] 稳定失败；租约放长到 60 秒后带探针 46 passed | 完成 cc0cef3e |
+
+## B9 / B12（后续分支）
+
+- B9 选 A：迁移 019 给 `mw_subscriptions` 加 `poster_path`、`backdrop_path`（TMDB 相对路径，CHECK 只认 `/` 开头）和 `year`；订阅每轮运行读到 TMDB 详情时写入（在租约栅栏里写，不涨 revision），不是 TMDB 相对路径的值不写。订阅、TMDB 目录搜索和详情、推荐返回 `poster_url` / `backdrop_url`：先暖进 poster_cache 给 `/poster_cache/` 地址，缓存不可用或出错时给 TMDB 原图地址，不经过会把地址换成 `[REDACTED_URL]` 的文本清洗（#314 秒传海报丢过）。019 之前的订阅用 `tools.media_workflows_artwork backfill` 补，只拿共享维护锁、TMDB 答不上来的列出来并退出码 1。分析分组和搜索候选没做：它们手上没有 TMDB 图片字段。
+- B12：`tools.media_workflows_seed --data-dir <新的空目录>` 在进程里走真实的路由和任务处理，造出账号、目录、STRM、4 个订阅和各状态的任务，最后暂停领取和调度；断网、凭据引用不是 `CLOUD115_COOKIE`、来源是磁力、海报本地生成，起后端以后不会自己去连网盘或 TMDB。回归里用真实的 `MediaWorkflowsRuntime`（默认的 115 网盘适配器）打开种子：订阅海报从缓存出、网盘操作回 `CREDENTIAL_UNAVAILABLE`、暂停的队列不领新任务、全程零联网尝试。
+- 合同 SHA 从 4a7d98d3 变成 ac4008e8（订阅、目录详情、推荐多了可选的 `poster_url` / `backdrop_url`，订阅多了 `year`），前端类型同一分支重生成；前端代码不用改，P1a 订阅页可以直接用这几个字段。
 
 ## 验证
 

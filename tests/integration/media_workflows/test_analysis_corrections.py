@@ -222,12 +222,22 @@ async def test_catalog_http_models_match_sparse_search_movie_tv_and_season_paylo
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://analysis.test") as client:
         for media_type, row in (("movie", movie), ("tv", tv)):
             search = await client.get(root + "/search", params={"media_type": media_type, "query": "Test"})
-            expected = {"id": row["id"], "genre_ids": [16], "media_type": media_type, "vote_average": 8.5, "backdrop_path": "/search-background.jpg"}
+            expected = {
+                "id": row["id"],
+                "genre_ids": [16],
+                "media_type": media_type,
+                "vote_average": 8.5,
+                "backdrop_path": "/search-background.jpg",
+                # 这个应用没挂 poster_cache：图片地址是 TMDB 原图
+                "poster_url": None,
+                "backdrop_url": "https://image.tmdb.org/t/p/w1280/search-background.jpg",
+            }
             assert search.status_code == 200 and search.json()["data"] == {"items": [expected], "next_cursor": None, "total": None}
             item = routes[root + "/search"].model_validate(search.json(), strict=True).data.items[0]
             assert isinstance(item, BaseModel) and item.model_dump(exclude_unset=True) == expected
             detail = await client.get(f"{root}/{media_type}/{row['id']}")
-            assert detail.status_code == 200 and detail.json()["data"] == {**row, "media_type": media_type}
+            images = {"poster_url": None, "backdrop_url": "https://image.tmdb.org/t/p/w1280/movie-background.jpg" if media_type == "movie" else None}
+            assert detail.status_code == 200 and detail.json()["data"] == {**row, "media_type": media_type, **images}
             model = detail_model.model_validate(detail.json(), strict=True).data
             assert type(model) is type(item) and model.model_dump(exclude_unset=True) == detail.json()["data"]
 
