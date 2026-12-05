@@ -274,10 +274,15 @@ async def test_old_run_retry_cannot_restore_outdated_mapping(group_fixture, kind
     route = "/api/media/strm-tasks/" + task["task_id"]
     first = (await client.post(route + "/runs", json={"expected_revision": 1}, headers={"Idempotency-Key": "first"})).json()["data"]["job_id"]
     if kind != "strm.task":
+        # 父任务派出扫描后 100 ms 回来核对，run_once 又先领控制位；时钟不钉住，机器一慢第二次 run_once 就去核对父任务，扫描没跑
+        now = [runtime.jobs.clock()]
+        runtime.jobs.clock = runtime.runner._clock = lambda: now[0]
         await runtime.runner.run_once()
         if kind == "strm.generate":
             await runtime.runner.run_once()
-        first = (await runtime.db.fetchone("SELECT job_id FROM mw_jobs WHERE kind=? ORDER BY created_at_ms DESC", (kind,)))[0]
+        row = await runtime.db.fetchone("SELECT job_id FROM mw_jobs WHERE kind=? ORDER BY created_at_ms DESC", (kind,))
+        assert row is not None, [tuple(job) for job in await runtime.db.fetchall("SELECT kind,state,available_at_ms FROM mw_jobs ORDER BY created_at_ms")]
+        first = row[0]
     claim = await runtime.jobs.claim("failure", runtime.jobs.clock(), 60_000)
     assert claim.job_id == first
     await runtime.jobs.finish(claim, "failed", {"reason": "pre-dispatch failure"})
