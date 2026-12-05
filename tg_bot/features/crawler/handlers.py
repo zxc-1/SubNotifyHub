@@ -21,6 +21,7 @@ _get_active_plan_draft_for_tg = _plan_draft._get_active_plan_draft_for_tg
 _create_plan_for_tg = _plan_draft._create_plan_for_tg
 _update_plan_for_tg = _plan_draft._update_plan_for_tg
 _run_plan_once_for_tg = _plan_draft._run_plan_once_for_tg
+_wait_run_end_for_tg = _plan_draft._wait_run_end_for_tg
 _format_run_summary_for_tg = _plan_draft._format_run_summary_for_tg
 handle_plan_draft_text = _plan_draft.handle_plan_draft_text
 
@@ -115,11 +116,22 @@ def _short(s: str, n: int) -> str:
 def _fmt_ts(v: Any) -> str:
     if not v:
         return "-"
+    if isinstance(v, str):
+        # 计划的 last_run_at 经 isoformat 成了字符串；解析不了的原样显示
+        s = v.strip()
+        if not s:
+            return "-"
+        try:
+            v = _dt.datetime.fromisoformat(s) if len(s) > 10 else _dt.date.fromisoformat(s)
+        except ValueError:
+            return s
     # DB adapter may return datetime
     if isinstance(v, _dt.datetime):
+        # 爬虫库里不带时区的时间是 UTC（CURRENT_TIMESTAMP / now() 写入）；直接 astimezone() 会把它当本地时间，差一个时区
+        aware = v if v.tzinfo is not None else v.replace(tzinfo=_dt.timezone.utc)
         try:
-            return v.astimezone().strftime("%Y-%m-%d %H:%M")
-        except Exception:
+            return aware.astimezone().strftime("%Y-%m-%d %H:%M")
+        except (OverflowError, ValueError, OSError):
             return v.strftime("%Y-%m-%d %H:%M")
     if isinstance(v, _dt.date):
         return v.strftime("%Y-%m-%d")
@@ -169,6 +181,8 @@ def _default_115_directory_cid() -> int | None:
 
 
 async def _search_items(pool, q: str, *, page: int = 0, recent_hours: int | None = None) -> List[Dict[str, Any]]:
+    from services.crawler.created_at_sql import created_within_hours
+
     qq = str(q or "").strip()
     page = max(0, int(page or 0))
     offset = page * _PAGE_SIZE
@@ -180,30 +194,25 @@ async def _search_items(pool, q: str, *, page: int = 0, recent_hours: int | None
         except Exception:
             article_id = None
 
-    time_filter_sql = ""
-    args: List[Any] = []
-    if recent_hours is not None and recent_hours > 0:
-        time_filter_sql = "AND a.created_at >= now() - ($1::int * interval '1 hour')"
-        args.append(int(recent_hours))
-
     # Where clause
+    args: List[Any] = []
     if article_id is not None:
-        where = "a.id = $2::bigint" if args else "a.id = $1::bigint"
+        where = "a.id = $1::bigint"
         args.append(article_id)
     elif qq:
-        where = "a.title ILIKE $2" if args else "a.title ILIKE $1"
+        where = "a.title ILIKE $1"
         args.append(f"%{qq}%")
     else:
         where = "TRUE"
 
-    # pagination args
-    if args:
-        limit_idx = len(args) + 1
-        offset_idx = len(args) + 2
-    else:
-        limit_idx = 1
-        offset_idx = 2
+    # 爬虫库是 SQLite，没有 interval；created_at 混着无后缀 UTC 和带偏移的导入写法，按真实时刻比（同网页端 24h 筛选）
+    time_filter_sql = ""
+    if recent_hours is not None and recent_hours > 0:
+        time_filter_sql = f"AND {created_within_hours('a.created_at', int(recent_hours))}"
 
+    # pagination args
+    limit_idx = len(args) + 1
+    offset_idx = len(args) + 2
     args.extend([_PAGE_SIZE, offset])
 
     sql = f"""

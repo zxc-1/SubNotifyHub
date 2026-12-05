@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 from forward_bridge import endpoints, routes
 from forward_bridge.models import ForwardSubscribePayload
+from tests.helpers.mediahelp_login import patch_mediahelp_login
 
 
 def run_async(coro):
@@ -16,7 +17,7 @@ def run_async(coro):
 
 def _patch_login_route_dependencies(monkeypatch):
     monkeypatch.setattr(routes, "get_mediahelp_base", lambda: "http://mediahelp.local")
-    monkeypatch.setattr(routes, "login_mediahelp", AsyncMock(return_value=True))
+    patch_mediahelp_login(monkeypatch, AsyncMock(return_value=True))
     monkeypatch.setattr(routes, "notify_mediahelp", AsyncMock(return_value=None))
     monkeypatch.setattr(routes.asyncio, "to_thread", AsyncMock(return_value=None))
     monkeypatch.setattr(routes, "refresh_sub_cache", AsyncMock(return_value=None))
@@ -197,7 +198,7 @@ def test_handle_login_access_token_ignores_failed_notify_runtime_error(monkeypat
         assert event == "mediahelp_login_failed"
         raise RuntimeError("notify backend unavailable")
 
-    monkeypatch.setattr(routes, "login_mediahelp", AsyncMock(return_value=False))
+    patch_mediahelp_login(monkeypatch, AsyncMock(return_value=False))
     monkeypatch.setattr(routes, "notify_mediahelp", notify_raises)
 
     response = run_async(routes.handle_login_access_token(request))

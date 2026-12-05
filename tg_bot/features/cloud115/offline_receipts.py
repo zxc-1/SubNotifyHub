@@ -10,7 +10,7 @@ from tg_bot.common.outmsg import TgOutMessage
 
 from .extract import _extract_magnet_btih, _offline_key, _offline_title_and_brief, _short_hash
 from .flow_types import Cloud115OfflineCommand, Cloud115OfflineState
-from .offline_submit_flow import failed_reason_group, magnet_btih_snippet
+from .offline_submit_flow import UNCERTAIN_SUBMIT_REASON, failed_reason_group, magnet_btih_snippet
 from .templates import _copy_link_kb, _render_magnet_receipt_card
 
 biz = get_biz_logger(__name__)
@@ -98,7 +98,7 @@ def _build_small_batch_receipts(command: Cloud115OfflineCommand, state: Cloud115
             out.append(
                 TgOutMessage(
                     text=_render_magnet_receipt_card(
-                        top1="❌ 离线提交失败",
+                        top1="⚠️ 提交结果不确定" if reason == UNCERTAIN_SUBMIT_REASON else "❌ 离线提交失败",
                         top2=f"📁 目录：{state.label}\n⚠️ 原因：{reason}",
                         title=title,
                         title_or_guess=title or brief,
@@ -182,7 +182,10 @@ def _summary_head(command: Cloud115OfflineCommand, state: Cloud115OfflineState) 
     dedup_result = state.dedup_result
     skipped = list((dedup_result.skipped if dedup_result else []) or [])
     prompt_infos = list((dedup_result.prompt_infos if dedup_result else []) or [])
-    stats = [f"✅ 成功：{len(state.succeeded)}", f"❌ 失败：{len(state.failed)}"]
+    uncertain = sum(1 for _url, reason in state.failed if reason == UNCERTAIN_SUBMIT_REASON)
+    stats = [f"✅ 成功：{len(state.succeeded)}", f"❌ 失败：{len(state.failed) - uncertain}"]
+    if uncertain:
+        stats.append(f"⚠️ 结果不确定：{uncertain}")
     if skipped:
         stats.insert(1, f"🟡 自动跳过(第2次)：{len(skipped)}" if state.dup_persistent else f"🟡 重复：{len(skipped)}")
     if prompt_infos:
@@ -268,7 +271,7 @@ def _build_summary_receipts(command: Cloud115OfflineCommand, state: Cloud115Offl
             group_key, normalized = failed_reason_group(reason)
             grouped.setdefault(group_key, []).append((url, normalized))
         circled = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"]
-        failed_lines: List[str] = [_summary_head(command, state), "", f"❌ 失败列表（{len(state.failed)}，解析失败未提交）", ""]
+        failed_lines: List[str] = [_summary_head(command, state), "", f"❌ 失败列表（{len(state.failed)}）", ""]
         for index, (group_key, items) in enumerate(grouped.items()):
             prefix = circled[index] if index < len(circled) else f"{index + 1}."
             failed_lines.append(f"{prefix} {group_key}" if len(grouped) > 1 else group_key)

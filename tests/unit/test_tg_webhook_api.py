@@ -8,6 +8,11 @@ import pytest
 from api import tg_bot as tg_bot_api
 from application.errors import AppError
 from core.exceptions.base import ValidationError as AppValidationError
+from core.webhook_security import tg_webhook_secret_token
+
+# 入站要带 setWebhook 时登记的 secret_token（由 TG_BOT_TOKEN 和路径 secret 推出）。
+_TG_BOT_TOKEN = "42:unit-bot-token"
+_TG_HEADERS = {"X-Telegram-Bot-Api-Secret-Token": tg_webhook_secret_token(_TG_BOT_TOKEN, "secret-1")}
 
 
 @pytest.mark.asyncio
@@ -17,6 +22,7 @@ async def test_tg_webhook_ok_on_error_does_not_claim_processed_success(monkeypat
 
     class _Request:
         client = SimpleNamespace(host="127.0.0.1")
+        headers = _TG_HEADERS
 
         async def json(self):
             return {"update_id": 123}
@@ -27,6 +33,7 @@ async def test_tg_webhook_ok_on_error_does_not_claim_processed_success(monkeypat
         lambda: SimpleNamespace(
             TG_BOT_INBOUND_ENABLED=True,
             TG_BOT_MODE="webhook",
+            TG_BOT_TOKEN=_TG_BOT_TOKEN,
             TG_BOT_WEBHOOK_SECRET="secret-1",
             TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR=True,
         ),
@@ -51,6 +58,7 @@ async def test_tg_webhook_rejects_non_object_json_without_processing_update(monk
 
     class _Request:
         client = SimpleNamespace(host="127.0.0.1")
+        headers = _TG_HEADERS
 
         async def json(self):
             return ["not", "object"]
@@ -61,6 +69,7 @@ async def test_tg_webhook_rejects_non_object_json_without_processing_update(monk
         lambda: SimpleNamespace(
             TG_BOT_INBOUND_ENABLED=True,
             TG_BOT_MODE="webhook",
+            TG_BOT_TOKEN=_TG_BOT_TOKEN,
             TG_BOT_WEBHOOK_SECRET="secret-1",
             TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR=True,
         ),
@@ -84,6 +93,7 @@ async def test_tg_webhook_rejects_string_false_inbound_without_processing_update
 
     class _Request:
         client = SimpleNamespace(host="127.0.0.1")
+        headers = _TG_HEADERS
 
         async def json(self):
             return {"update_id": 123}
@@ -94,6 +104,7 @@ async def test_tg_webhook_rejects_string_false_inbound_without_processing_update
         lambda: SimpleNamespace(
             TG_BOT_INBOUND_ENABLED="false",
             TG_BOT_MODE="webhook",
+            TG_BOT_TOKEN=_TG_BOT_TOKEN,
             TG_BOT_WEBHOOK_SECRET="secret-1",
             TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR=True,
         ),
@@ -115,6 +126,7 @@ async def test_tg_webhook_respects_string_false_return_ok_on_error(monkeypatch: 
 
     class _Request:
         client = SimpleNamespace(host="127.0.0.1")
+        headers = _TG_HEADERS
 
         async def json(self):
             return {"update_id": 123}
@@ -125,6 +137,7 @@ async def test_tg_webhook_respects_string_false_return_ok_on_error(monkeypatch: 
         lambda: SimpleNamespace(
             TG_BOT_INBOUND_ENABLED=True,
             TG_BOT_MODE="webhook",
+            TG_BOT_TOKEN=_TG_BOT_TOKEN,
             TG_BOT_WEBHOOK_SECRET="secret-1",
             TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR="false",
         ),

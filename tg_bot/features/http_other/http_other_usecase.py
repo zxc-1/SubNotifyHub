@@ -136,6 +136,67 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def _receipt_module() -> ModuleType:
+    # 用时再导入：不少测试把 tg_bot.common 换成空包后直接执行本文件
+    return import_module("tg_bot.common.receipt")
+
+
+_OFFLINE_FAIL_ACTION = "离线提交"
+_CANCELLED_BEFORE_START_TEXT = "✅ 已取消：没有提交任何链接"
+_CANCEL_TOO_LATE_NOTE = "ℹ️ 收到取消请求时，离线任务已经提交到 115，撤不回了。不需要的话，请到 115 的离线下载列表里删除。"
+_INTERRUPTED_SUBMIT_TEXT = "⚠️ 离线提交被中断（服务正在停止）：部分链接可能已经提交到 115，请到 115 的离线下载列表里确认，缺的再重新发送。"
+_INTERRUPTED_PICKER_TEXT = "⚠️ 目录选择被中断（服务正在停止）：没有提交任何链接，请重新发送链接。"
+
+
+async def _send_later_receipt(chat_id: int, text: Any, reply_markup: Optional[Dict[str, Any]], *, scope: str) -> None:
+    """首条以后的回执逐条发：一条发不出去只记告警，不能挡住后面的回执（任务已经提交，用户得看到结果）。"""
+    try:
+        await tg_send_message_ret(chat_id, text, reply_markup=reply_markup)
+    except Exception as e:
+        _warn_http_other(
+            "⚠️ HTTP 其他离线回执发送失败：这一条回执没发出去，后面的回执照常发送；离线任务已经提交，不要重复提交。建议：检查 Telegram 连通性。",
+            site="http_other.usecase._deliver_offline_receipts.send",
+            reason="receipt_send_failed",
+            exc=e,
+            once=False,
+            chat_id=chat_id,
+            scope=scope,
+        )
+
+
+async def _deliver_offline_receipts(chat_id: int, message_id: int, msgs: List[Any], *, scope: str) -> None:
+    """首条回执写进「正在处理…」那条消息（编辑结果说不准时改发并删掉原消息），其余回执逐条发送。"""
+    if not msgs:
+        return
+    first, rest = msgs[0], msgs[1:]
+
+    async def _edit() -> Optional[bool]:
+        if first.reply_markup:
+            return await tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
+        return await tg_edit_message_clear_kb(chat_id, message_id, first.text)
+
+    await _receipt_module().deliver_receipt(
+        chat_id=chat_id,
+        message_id=message_id,
+        text=first.text,
+        edit=_edit,
+        scope=scope,
+        reply_markup=first.reply_markup,
+        send=tg_send_message_ret,
+    )
+    for m in rest:
+        await _send_later_receipt(chat_id, m.text, m.reply_markup, scope=scope)
+
+
+async def _deliver_final_text(chat_id: int, message_id: int, text: str, *, scope: str) -> None:
+    """取消 / 失败这类最终状态写进原消息并清掉按钮；编辑结果说不准时改发，原消息不会一直停在「正在处理…」。"""
+
+    async def _edit() -> Optional[bool]:
+        return await tg_edit_message_clear_kb(chat_id, message_id, text)
+
+    await _receipt_module().deliver_receipt(chat_id=chat_id, message_id=message_id, text=text, edit=_edit, scope=scope, send=tg_send_message_ret)
+
+
 # Unified sessions scope
 _H_SCOPE = "h"
 _H_SESSION_TTL_SEC = 10 * 60
@@ -541,6 +602,21 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                 await tg_answer_callback(cbid, "未选择任何链接")
                 return
 
+            wp_override = meta.get("wp_path_id")
+            try:
+                ask_each = await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
+            except Exception as e:
+                _warn_http_other(
+                    "⚠️ 获取离线目录选择模式失败：本次未提交，保留选择清单。建议：检查数据库状态后重试。",
+                    site="http_other.usecase.process_http_other_callback.commit.directory_mode",
+                    reason="directory_mode_unavailable",
+                    exc=e,
+                    chat_id=chat_id,
+                    user_id=user_id,
+                )
+                await tg_answer_callback(cbid, "无法读取目录设置，本次未提交，请稍后重试")
+                return
+
             await tg_answer_callback(cbid, "已提交")
 
             # Turn the current message into the "processing" message.
@@ -556,16 +632,6 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                     message_id=message_id,
                 )
                 pass
-
-            # Respect dir= override when present.
-            wp_override = meta.get("wp_path_id")
-
-            # Mode: ask directory each time (TG only; no UI)
-            try:
-                ask_each = await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
-            except (RuntimeError, ValueError) as e:
-                biz.detail("获取离线目录选择模式失败，使用默认值", user_id=user_id, 原因=type(e).__name__)
-                ask_each = False
 
             # Delete session now (avoid double-submit)
             SESSION_MANAGER.pop(_H_SCOPE, tok)
@@ -628,26 +694,21 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                     return
 
             # fallback: run inline (legacy behavior)
-            msgs = await handle_cloud115_offline(chat_id=chat_id, urls=picked_urls, wp_path_id_override=wp_override, user_id=user_id)
-            if msgs:
-                first, rest = msgs[0], msgs[1:]
-                try:
-                    if first.reply_markup:
-                        await tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
-                    else:
-                        await tg_edit_message_clear_kb(chat_id, message_id, first.text)
-                except (RuntimeError, ValueError) as e:
-                    _warn_http_other(
-                        "⚠️ HTTP 其他离线结果编辑失败：已回退为发送新消息。建议：检查 Telegram 消息是否仍可编辑。",
-                        site="http_other.usecase.process_http_other_callback.commit.edit_inline_result",
-                        reason="edit_message_fallback",
-                        exc=e,
-                        chat_id=chat_id,
-                        message_id=message_id,
-                    )
-                    await tg_send_message(chat_id, first.text, reply_markup=first.reply_markup)
-                for m in rest:
-                    await tg_send_message_ret(chat_id, m.text, reply_markup=m.reply_markup)
+            try:
+                msgs = list(await handle_cloud115_offline(chat_id=chat_id, urls=picked_urls, wp_path_id_override=wp_override, user_id=user_id) or [])
+            except Exception as e:
+                _warn_http_other(
+                    "⚠️ HTTP 其他离线提交委托失败：已把「正在处理…」改成失败提示。建议：检查 cloud115 offline submit 日志。",
+                    site="tg_bot.features.cloud115.offline_submit.handle_cloud115_offline",
+                    reason="cloud115_offline_delegate_failed",
+                    exc=e,
+                    once=False,
+                    chat_id=chat_id,
+                    user_id=user_id,
+                )
+                await _deliver_final_text(chat_id, message_id, user_error_text(_OFFLINE_FAIL_ACTION, e), scope="http_other.commit")
+                return
+            await _deliver_offline_receipts(chat_id, message_id, msgs, scope="http_other.commit")
             return
 
     await tg_answer_callback(cbid, "未知操作")
@@ -778,18 +839,7 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
                 job_id=job_id,
             )
             pass
-        try:
-            await tg_edit_message_clear_kb(chat_id, message_id, "✅ 已取消")
-        except (RuntimeError, ValueError) as e:
-            _warn_http_other(
-                "⚠️ HTTP 其他离线任务取消消息编辑失败：已忽略本次 UI 更新失败，取消状态不受影响。建议：检查 Telegram 消息编辑权限。",
-                site="http_other.usecase._run_h_offline_job.cancel_before_start.edit_cancelled_message",
-                reason="edit_message_failed",
-                exc=e,
-                chat_id=chat_id,
-                message_id=message_id,
-            )
-            pass
+        await _deliver_final_text(chat_id, message_id, _CANCELLED_BEFORE_START_TEXT, scope="http_other.job")
         return
     except (RuntimeError, ValueError) as e:
         _warn_http_other(
@@ -801,11 +851,15 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
         )
         pass
 
+    # 链接交给 115（或交给目录选择）以后，这条消息归最终回执 / 选择器：之后出什么错都不能再把它改成「已取消」「失败」，
+    # 否则用户以为没提交，又整批重发一遍。
     active_delegate: str | None = None
+    handed_off = False
     try:
         if ask_each:
             active_delegate = "cloud115_offdir_picker"
-            await start_offdir_picker(chat_id=chat_id, urls=list(urls), user_id=user_id, message_id=message_id)
+            await start_offdir_picker(chat_id=chat_id, user_id=user_id, urls=list(urls), edit_message_id=(message_id or None))
+            handed_off = True
             active_delegate = None
             try:
                 jobs_tbl.update_job(job_id, status="done", progress=1.0, message="picker_started")
@@ -821,11 +875,17 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
             return
 
         active_delegate = "cloud115_offline_submit"
-        msgs = await handle_cloud115_offline(chat_id=chat_id, urls=list(urls), wp_path_id_override=wp_override, user_id=user_id)
+        msgs = list(await handle_cloud115_offline(chat_id=chat_id, urls=list(urls), wp_path_id_override=wp_override, user_id=user_id) or [])
+        handed_off = True
         active_delegate = None
+        # 提交中途点的取消拦不住已经开始的提交：照常发完回执，再补一句撤不回
+        cancel_too_late = _cancel_requested_after_submit(job_id)
+        result: Dict[str, Any] = {"messages": len(msgs)}
+        if cancel_too_late:
+            result["cancel_too_late"] = True
         try:
-            jobs_tbl.update_job(job_id, status="done", progress=1.0, message="done", result={"messages": len(msgs or [])})
-        except (RuntimeError, ValueError) as e:
+            jobs_tbl.update_job(job_id, status="done", progress=1.0, message="done", result=result)
+        except Exception as e:  # 状态写不进去也要把回执发出去
             _warn_http_other(
                 "⚠️ HTTP 其他离线任务完成状态更新失败：已忽略 done 状态写入失败，处理结果仍会展示。建议：检查任务表写入状态。",
                 site="http_other.usecase._run_h_offline_job.mark_done",
@@ -833,55 +893,17 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
                 exc=e,
                 job_id=job_id,
             )
-            pass
-
-        if msgs:
-            first, rest = msgs[0], msgs[1:]
-            try:
-                if first.reply_markup:
-                    await tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
-                else:
-                    await tg_edit_message_clear_kb(chat_id, message_id, first.text)
-            except (RuntimeError, ValueError) as e:
-                _warn_http_other(
-                    "⚠️ HTTP 其他离线任务结果编辑失败：已回退为发送新消息。建议：检查 Telegram 消息是否仍可编辑。",
-                    site="http_other.usecase._run_h_offline_job.edit_first_result",
-                    reason="edit_message_fallback",
-                    exc=e,
-                    chat_id=chat_id,
-                    message_id=message_id,
-                )
-                await tg_send_message(chat_id, first.text, reply_markup=first.reply_markup)
-
-            for m in rest:
-                try:
-                    if (jobs_tbl.get_job(job_id) or {}).get("cancel_requested"):
-                        try:
-                            jobs_tbl.update_job(job_id, status="cancelled", message="cancelled_midway")
-                        except (RuntimeError, ValueError) as e:
-                            _warn_http_other(
-                                "⚠️ HTTP 其他离线任务中途取消状态更新失败：已忽略 cancelled 状态写入失败，循环会停止。建议：检查任务表写入状态。",
-                                site="http_other.usecase._run_h_offline_job.mark_cancelled_midway",
-                                reason="job_status_update_failed",
-                                exc=e,
-                                job_id=job_id,
-                            )
-                            pass
-                        break
-                except (RuntimeError, ValueError) as e:
-                    _warn_http_other(
-                        "⚠️ HTTP 其他离线任务中途取消检查失败：已忽略本次检查失败，继续发送剩余消息。建议：检查任务表读取状态。",
-                        site="http_other.usecase._run_h_offline_job.check_cancel_midway",
-                        reason="job_cancel_check_failed",
-                        exc=e,
-                        job_id=job_id,
-                    )
-                    pass
-                await tg_send_message_ret(chat_id, m.text, reply_markup=m.reply_markup)
+        await _deliver_offline_receipts(chat_id, message_id, msgs, scope="http_other.job")
+        if cancel_too_late:
+            await _send_later_receipt(chat_id, _CANCEL_TOO_LATE_NOTE, None, scope="http_other.job")
 
     except _asyncio.CancelledError:
+        # 只有服务停止时才会走到这里（用户点的取消在开始前检查）。已经交出去的消息不动，回执以已经发出的为准。
+        # 处理完照常往上抛：任务算被取消，不算正常结束
+        if handed_off:
+            raise
         try:
-            jobs_tbl.update_job(job_id, status="cancelled", progress=1.0, message="cancelled")
+            jobs_tbl.update_job(job_id, status="cancelled", progress=1.0, message="interrupted")
         except (RuntimeError, ValueError) as e:
             _warn_http_other(
                 "⚠️ HTTP 其他离线任务取消状态更新失败：已忽略 cancelled 状态写入失败，取消流程继续。建议：检查任务表写入状态。",
@@ -891,25 +913,41 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
                 job_id=job_id,
             )
             pass
+        interrupted_text = _INTERRUPTED_PICKER_TEXT if active_delegate == "cloud115_offdir_picker" else _INTERRUPTED_SUBMIT_TEXT
         try:
-            await tg_edit_message_clear_kb(chat_id, message_id, "✅ 已取消")
+            # 服务正在停止：只编辑一次，不改发，不拖慢停机
+            await tg_edit_message_clear_kb(chat_id, message_id, interrupted_text)
         except (RuntimeError, ValueError) as e:
             _warn_http_other(
-                "⚠️ HTTP 其他离线任务取消消息编辑失败：已忽略本次 UI 更新失败，取消状态不受影响。建议：检查 Telegram 消息编辑权限。",
-                site="http_other.usecase._run_h_offline_job.cancelled.edit_cancelled_message",
+                "⚠️ HTTP 其他离线任务中断提示编辑失败：已忽略本次 UI 更新失败，任务状态不受影响。建议：检查 Telegram 消息编辑权限。",
+                site="http_other.usecase._run_h_offline_job.cancelled.edit_interrupted_message",
                 reason="edit_message_failed",
                 exc=e,
                 chat_id=chat_id,
                 message_id=message_id,
             )
             pass
+        raise
     except Exception as e:
+        if handed_off:
+            _warn_http_other(
+                "⚠️ HTTP 其他离线任务在链接交出去以后出错：链接已经提交（或已进入目录选择），回执可能没有发全，任务不标记失败。"
+                "建议：到 115 离线下载列表里确认结果，不要重复提交。",
+                site="http_other.usecase._run_h_offline_job.after_submit",
+                reason="after_submit_failed",
+                exc=e,
+                once=False,
+                job_id=job_id,
+                chat_id=chat_id,
+            )
+            return
         if active_delegate == "cloud115_offdir_picker":
             _warn_http_other(
                 "⚠️ HTTP 其他目录选择委托失败：已标记后台任务失败。建议：检查 cloud115 offdir picker 日志。",
                 site="tg_bot.features.cloud115.offdir_picker.start_offdir_picker",
                 reason="cloud115_offdir_delegate_failed",
                 exc=e,
+                once=False,
                 job_id=job_id,
                 chat_id=chat_id,
                 user_id=user_id,
@@ -920,6 +958,7 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
                 site="tg_bot.features.cloud115.offline_submit.handle_cloud115_offline",
                 reason="cloud115_offline_delegate_failed",
                 exc=e,
+                once=False,
                 job_id=job_id,
                 chat_id=chat_id,
                 user_id=user_id,
@@ -935,15 +974,19 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
                 job_id=job_id,
             )
             pass
-        try:
-            await tg_edit_message_clear_kb(chat_id, message_id, user_error_text("处理", e))
-        except (RuntimeError, ValueError) as e2:
-            _warn_http_other(
-                "⚠️ HTTP 其他离线任务失败消息编辑失败：已忽略本次 UI 更新失败。建议：检查 Telegram 消息编辑权限。",
-                site="http_other.usecase._run_h_offline_job.edit_failed_message",
-                reason="edit_message_failed",
-                exc=e2,
-                chat_id=chat_id,
-                message_id=message_id,
-            )
-            pass
+        await _deliver_final_text(chat_id, message_id, user_error_text(_OFFLINE_FAIL_ACTION, e), scope="http_other.job")
+
+
+def _cancel_requested_after_submit(job_id: str) -> bool:
+    """提交完以后再看一眼：用户是不是在提交途中点了取消。读不到就当没点，回执照常发。"""
+    try:
+        return bool((jobs_tbl.get_job(job_id) or {}).get("cancel_requested"))
+    except Exception as e:
+        _warn_http_other(
+            "⚠️ HTTP 其他离线任务取消状态检查失败：已忽略本次检查失败，回执照常发送。建议：检查任务表读取状态。",
+            site="http_other.usecase._run_h_offline_job.check_cancel_after_submit",
+            reason="job_cancel_check_failed",
+            exc=e,
+            job_id=job_id,
+        )
+        return False

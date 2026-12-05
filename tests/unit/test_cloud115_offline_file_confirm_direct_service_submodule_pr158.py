@@ -110,6 +110,7 @@ def _build_tg_bot_api(events: _EventLog) -> ModuleType:
     tg_bot_api.tg_edit_message_kb = _make_async_event_recorder(events, "edit-kb")
     tg_bot_api.tg_send_message_ret = _make_async_event_recorder(events, "send")
     tg_bot_api.tg_clear_keyboard = _make_async_event_recorder(events, "clear")
+    tg_bot_api.tg_delete_message = _make_async_event_recorder(events, "delete")
     return tg_bot_api
 
 

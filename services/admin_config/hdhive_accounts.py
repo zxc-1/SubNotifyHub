@@ -20,7 +20,8 @@ def parse_hdhive_accounts_raw(raw: str) -> list[dict[str, Any]]:
             "⚠️ HDHive 多账号解析失败：HDHIVE_ACCOUNTS 不是合法 JSON，将按未配置处理（仅支持多账号；这会导致签到无法运行）。建议：检查是否是 JSON 数组格式。",
             key="admin:hdhive_accounts_parse_error",
             配置项="HDHIVE_ACCOUNTS",
-            样例=(raw0[:120] + ("…" if len(raw0) > 120 else "")),
+            # 原文含账号密码，只记长度
+            长度=len(raw0),
             错误类型=type(exc).__name__,
             trace_id=get_trace_id(),
             exc_info=True,

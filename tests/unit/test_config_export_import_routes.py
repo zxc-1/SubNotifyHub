@@ -3,8 +3,8 @@
 **Feature: config-secret-migration**
 
 Tests for:
-- POST /admin/api/config/export : plaintext envelope when no passphrase;
-  passphrase-encrypted envelope when passphrase given.
+- POST /admin/api/config/export : masked plaintext envelope without secrets;
+  passphrase-encrypted envelope with secrets; secrets without passphrase -> 400.
 - POST /admin/api/config/import : accepts plaintext envelope directly;
   decrypts encrypted envelope with passphrase before importing.
 - Auth dependency present on both endpoints.
@@ -39,18 +39,57 @@ def _mock_settings():
 
 
 class TestExportEndpoint:
-    def test_export_plaintext_without_passphrase(self):
+    def test_export_without_secrets_and_passphrase_is_masked_plaintext(self):
         with patch("admin.routes_config.get_settings", return_value=_mock_settings()):
             from admin.routes_config import export_admin_config
 
             req = MagicMock()
-            req.json = AsyncMock(return_value={"include_secrets": True})
+            req.json = AsyncMock(return_value={"include_secrets": False})
             result = run_async(export_admin_config(req, user="admin"))
 
         assert result["ok"] is True
         assert result["encrypted"] is False
         assert result["payload"]["meta"]["kind"] == "config-export"
-        assert result["payload"]["config"]["settings"]["emby_api_key"] == "abcdefghijklmnop"
+        assert result["payload"]["config"]["settings"]["emby_api_key"] == "abcd****mnop"
+
+    @pytest.mark.parametrize("body", [{}, {"passphrase": ""}, {"passphrase": "   "}, {"passphrase": None}])
+    def test_export_with_secrets_requires_passphrase(self, body):
+        from fastapi import HTTPException
+
+        from admin.routes_config import export_admin_config
+
+        req = MagicMock()
+        req.json = AsyncMock(return_value={"include_secrets": True, **body})
+        with patch("admin.routes_config._build_admin_config_usecase") as mk:
+            mk.return_value.export_config = AsyncMock(return_value={"ok": True, "meta": {}, "config": {}})
+            with pytest.raises(HTTPException) as ei:
+                run_async(export_admin_config(req, user="admin"))
+
+        assert ei.value.status_code == 400
+        assert ei.value.detail == "含密钥导出必须设置口令"
+        mk.return_value.export_config.assert_not_awaited()
+
+    def test_export_with_secrets_without_passphrase_returns_error_envelope(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from admin import routes_config
+        from admin.routes_base import get_admin_user
+        from bootstrap.http_errors import register_exception_handlers
+        from settings.runtime import get_settings
+
+        app = FastAPI()
+        register_exception_handlers(app=app, settings=get_settings())
+        app.include_router(routes_config.router)
+        app.dependency_overrides[get_admin_user] = lambda: "admin"
+
+        with TestClient(app) as client:
+            response = client.post("/admin/api/config/export", json={"include_secrets": True, "passphrase": " "})
+
+        assert response.status_code == 400
+        body = response.json()
+        assert body["success"] is False
+        assert body["error"]["message"] == "含密钥导出必须设置口令"
 
     def test_export_encrypted_with_passphrase(self):
         with patch("admin.routes_config.get_settings", return_value=_mock_settings()):

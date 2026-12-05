@@ -7,7 +7,6 @@ from typing import Any, Optional
 from application.usecases.subscription_entrypoints import native_selected, native_status
 from core.logging import get_biz_logger_adapter
 from core.logging.best_effort import best_effort_log
-from core.secret_mask import mask_sensitive
 from ports.settings_provider import get_settings
 
 logger = get_biz_logger_adapter("emby_notifier.services.forward")
@@ -45,7 +44,6 @@ class ForwardConfig:
     allow_no_token: bool
     mediahelp_base: str
     mediahelp_username: str
-    mediahelp_password_masked: str
 
 
 @dataclass
@@ -85,7 +83,6 @@ class ForwardUsecase:
             except (AttributeError, TypeError):
                 return default
 
-        pwd = get_str("MEDIAHELP_LOGIN_PASSWORD")
         return ForwardConfig(
             enabled=get_bool("FORWARD_BRIDGE_ENABLED", True),
             sub_cache_ttl=get_int("FORWARD_BRIDGE_SUB_CACHE_TTL", 600),
@@ -93,10 +90,9 @@ class ForwardUsecase:
             season_filter=get_bool("ENABLE_SEASON_FILTER"),
             allow_public_notify=get_bool("FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY"),
             token=get_str("FORWARD_BRIDGE_TOKEN"),
-            allow_no_token=get_bool("FORWARD_BRIDGE_ALLOW_NO_TOKEN", True),
+            allow_no_token=get_bool("FORWARD_BRIDGE_ALLOW_NO_TOKEN", False),
             mediahelp_base=get_str("MEDIAHELP_BASE"),
             mediahelp_username=get_str("MEDIAHELP_LOGIN_USERNAME"),
-            mediahelp_password_masked=mask_sensitive(pwd),
         )
 
     def get_status(self) -> ForwardStatus:  # noqa: C901  # modularity: ignore
@@ -116,11 +112,11 @@ class ForwardUsecase:
         # Basic wiring status from settings
         enabled = True
         mediahelp_base = ""
-        allow_no_token = True
+        allow_no_token = False
         try:
             enabled = _coerce_bool(getattr(s, "FORWARD_BRIDGE_ENABLED", True), default=True)
             mediahelp_base = str(getattr(s, "MEDIAHELP_BASE", "") or "").strip()
-            allow_no_token = _coerce_bool(getattr(s, "FORWARD_BRIDGE_ALLOW_NO_TOKEN", True), default=True)
+            allow_no_token = _coerce_bool(getattr(s, "FORWARD_BRIDGE_ALLOW_NO_TOKEN", None), default=False)
         except (AttributeError, TypeError):
             best_effort_log(logger, "forward: bridge status check failed", component="forward")
 

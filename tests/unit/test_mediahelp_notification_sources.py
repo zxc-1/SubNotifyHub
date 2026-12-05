@@ -65,3 +65,18 @@ def test_webui_login_notification_does_not_assume_tgbot_page():
     assert content is not None
     assert "TG Bot 页面" not in content.text
     assert "登录位置：🌐 Web UI" in content.text
+
+
+def _login_failed_text(data: dict) -> str:
+    content = build_mediahelp_notification(MediaHelpNotifyPayload(event="mediahelp_login_failed", data={"username": "admin", **data}))
+    assert content is not None
+    return content.text.replace("\u200b", "")
+
+
+def test_login_failed_notice_reports_failures_merged_since_last_notice():
+    assert "上次通知后又失败了 3 次" in _login_failed_text({"suppressed_failures": 3})
+
+
+@pytest.mark.parametrize("value", [None, 0, -1, True])
+def test_login_failed_notice_omits_merged_count_without_a_positive_number(value):
+    assert "上次通知后又失败了" not in _login_failed_text({"suppressed_failures": value})

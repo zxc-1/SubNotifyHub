@@ -62,6 +62,14 @@ def test_dockerfile_keeps_browser_installation_out_of_runtime_lite_stage() -> No
     assert "fonts-liberation" in browser_block
 
 
+def test_entrypoint_leaves_proxy_headers_to_the_app() -> None:
+    # 来源 IP 只按配置页的可信代理（WEBHOOK_TRUSTED_PROXY_IPS）解析；uvicorn 自己再按 X-Forwarded-For 改写一次会绕过它
+    text = (REPO_ROOT / "docker-entrypoint.sh").read_text(encoding="utf-8")
+    launch = next(line for line in text.splitlines() if "python -m uvicorn" in line)
+
+    assert "--no-proxy-headers" in launch
+
+
 def test_default_compose_is_single_container_and_uses_browser_runtime() -> None:
     text = (REPO_ROOT / "docker-compose.yaml").read_text(encoding="utf-8")
 

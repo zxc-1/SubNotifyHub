@@ -43,6 +43,30 @@ async def start(worker) -> None:
         biz.ok(f"✅ Worker 启动成功：已启动 {concurrency} 个消费者协程。无需操作。")
 
 
+# 停止时等队列发完的上限。和 docker-compose 的 stop_grace_period（60 秒）配套：这里 25 秒，
+# 后面还有合并通知 8 秒、后台任务 25 秒，加起来不到 60 秒，不会被 SIGKILL 打断在半路
+STOP_DRAIN_TIMEOUT_SEC = 25.0
+
+
+async def _drain_or_cancel(worker) -> None:
+    """等 worker 把队列发完；到时限还没发完就取消，正在处理的和排队的由 worker 记进死信。"""
+    workers = [task for task in worker._workers if not task.done()]
+    if not workers:
+        return
+    _done, pending = await asyncio.wait(workers, timeout=STOP_DRAIN_TIMEOUT_SEC)
+    if not pending:
+        return
+    biz.warn(
+        "⚠️ 停止时队列没在时限内发完：剩下的通知已取消并写入死信。建议：到配置页「没发出去的通知」核对后补发。",
+        stage="worker_stop",
+        时限秒数=STOP_DRAIN_TIMEOUT_SEC,
+        剩余队列=worker._queue.qsize(),
+    )
+    for task in pending:
+        task.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
+
+
 async def stop(worker) -> None:
     if worker._stopped:
         return
@@ -96,7 +120,11 @@ async def stop(worker) -> None:
             )
 
         biz.step("等待 Worker 退出", i=3, total=3)
-        await asyncio.gather(*worker._workers, return_exceptions=True)
+        await _drain_or_cancel(worker)
         worker_count = len(worker._workers)
         worker._workers.clear()
+        # 强制取消时队列里没开始处理的通知没人消费了：记进死信，不然就悄悄丢了（正常停止时这里是空的）
+        deadletter_leftover = getattr(worker, "deadletter_queued_after_forced_stop", None)
+        if callable(deadletter_leftover):
+            deadletter_leftover()
         biz.ok(f"✅ Worker 停止完成：已停止 {worker_count} 个 Worker 协程。无需操作。")

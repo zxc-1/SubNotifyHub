@@ -31,7 +31,7 @@ from tg_bot.app.handlers_cloud115 import run_cloud115_offline_submit
 from tg_bot.app.handlers_share import prepare_pending_password_assist, run_share_urls
 from tg_bot.common.bg_tasks import spawn_bg_task
 from tg_bot.common.progress import TgProgressMessage
-from tg_bot.common.session_manager import SESSION_MANAGER
+from tg_bot.common.session_manager import HANDLED_TEXT, SESSION_MANAGER
 
 from ...common.callback_guard import CALLBACK_GUARD
 from .type_hub_ui import build_type_hub_keyboard, build_type_hub_text
@@ -601,29 +601,30 @@ async def _load_type_hub_session(ctx: _TypeHubCallbackContext):
 
     item = SESSION_MANAGER.get_item(_SCOPE, ctx.tok, touch=True)
     if not item:
+        if SESSION_MANAGER.was_handled(_SCOPE, ctx.tok):
+            # 取消后会话已删：晚到的点击不把「❌ 已取消」改成「会话已过期」
+            await _answer_type_hub_quietly(ctx, HANDLED_TEXT, False, event="handled")
+            return None
         await _show_type_hub_expired(ctx)
         return None
 
     if int(item.chat_id or 0) == int(ctx.chat_id or 0) and int(item.user_id or 0) == int(ctx.user_id or 0):
         return item
 
-    try:
-        await tg_answer_callback(ctx.cbid, "无权限：该按钮只允许原发送者操作")
-    except Exception:
-        biz.warn_once(
-            "⚠️ 回调 ACK(无权限)失败：已忽略。建议：检查 Telegram API/网络连通性。",
-            key=f"type_hub:ack_forbid:{ctx.chat_id}:{ctx.user_id}:{ctx.tok}",
-            exc_info=True,
-        )
-    try:
-        await tg_edit_message_clear_kb(ctx.chat_id, ctx.message_id, "❌ 无权限：该按钮只允许原发送者操作")
-    except Exception:
-        biz.warn_once(
-            "⚠️ 更新无权限提示失败：已忽略。建议：检查 Telegram API/网络连通性。",
-            key=f"type_hub:edit_forbid:{ctx.chat_id}:{ctx.message_id}",
-            exc_info=True,
-        )
+    # 别人点的：只弹窗提示，不碰卡片（以前改成「❌ 无权限」并清掉按钮，发起人就没法再选了）
+    await _answer_type_hub_quietly(ctx, "无权限：该按钮只允许原发送者操作", True, event="forbid")
     return None
+
+
+async def _answer_type_hub_quietly(ctx: _TypeHubCallbackContext, text: str, show_alert: bool, *, event: str) -> None:
+    try:
+        await tg_answer_callback(ctx.cbid, text, show_alert)
+    except Exception:
+        biz.warn_once(
+            "⚠️ 回调 ACK 失败：已忽略，卡片保持原样。建议：检查 Telegram API/网络连通性。",
+            key=f"type_hub:ack_{event}:{ctx.chat_id}:{ctx.user_id}:{ctx.tok}",
+            exc_info=True,
+        )
 
 
 async def _handle_type_hub_close(ctx: _TypeHubCallbackContext) -> bool:

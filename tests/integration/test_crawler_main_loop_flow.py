@@ -253,7 +253,7 @@ class _RunPlanOnceDelayedRetryHarness:
         monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_SECONDS", "120")
         monkeypatch.setattr(crawler_runtime, "ensure_pool", self.ensure_pool)
         monkeypatch.setattr(crawler_runtime, "get_plan", self.get_plan)
-        monkeypatch.setattr(crawler_runtime, "find_live_scheduled_run", self.find_live_scheduled_run)
+        monkeypatch.setattr(crawler_runtime, "find_live_run", self.find_live_run)
         monkeypatch.setattr(crawler_runtime, "create_run", self.create_run)
         monkeypatch.setattr(crawler_runtime, "plan_tick", self.plan_tick)
         monkeypatch.setattr(crawler_runtime, "pick_one_job_for_run", self.pick_one_job_for_run)
@@ -283,7 +283,7 @@ class _RunPlanOnceDelayedRetryHarness:
             "cron_expr": "",
         }
 
-    async def find_live_scheduled_run(self, _pool: _DelayedRetryPool, *, plan_id: str, workers_active: bool, stale_after_s: int) -> None:
+    async def find_live_run(self, _pool: _DelayedRetryPool, *, plan_id: str, workers_active: bool, stale_after_s: int) -> None:
         del plan_id, workers_active, stale_after_s
         return None
 

@@ -163,7 +163,8 @@ def build_result_message(
     pan_name = PAN_NAMES.get(pan_type, pan_type)
     pan_icon = PAN_ICONS.get(pan_type, "📁")
 
-    lines = ["✅ 获取成功\n"]
+    # 没拿到链接时顶上不写「获取成功」
+    lines = ["✅ 获取成功\n" if url else "⚠️ 未获取到链接\n"]
     if res_info:
         resolution = res_info.get("video_resolution") or []
         size = res_info.get("share_size") or ""
@@ -179,7 +180,7 @@ def build_result_message(
     if url:
         lines.append(f"\n🔗 链接:\n{url}")
     else:
-        lines.append("\n⚠️ 未获取到链接")
+        lines.append("\n可以返回资源列表再点一次重试。")
 
     kb = {
         "inline_keyboard": [

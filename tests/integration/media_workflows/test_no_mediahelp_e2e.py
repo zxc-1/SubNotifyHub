@@ -153,6 +153,8 @@ async def test_tg_admin_forward_and_hotlist_share_subscription_and_active_run(tm
     runtime.settings.MEDIAHELP_BASE = "https://legacy-mediahelp.example.test"
     runtime.settings.MEDIAHELP_TOKEN = "fixture-legacy-token"
     runtime.settings.FORWARD_BRIDGE_TOKEN = "fixture-forward"
+    # /search 没配 TMDB Key 时直接回原因、不去搜；TMDB 搜索和网关都已换成替身，只需要「已配置」
+    runtime.settings.TMDB_API_KEY = "fixture-tmdb-key"
     monkeypatch.setattr("ports.settings_provider._PROVIDER_SINGLETON", lambda: runtime.settings)
     monkeypatch.setattr("forward_bridge.config._cur_settings", lambda: runtime.settings)
 

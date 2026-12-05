@@ -188,20 +188,23 @@ function coalesced(run: () => Promise<void>): () => Promise<void> {
   }
 }
 
-/** 定时抓取只在等重试时（PLAN_RUN_BUSY 带回的 details）：几个页面在等、这次提前了几个、最早的还要等几秒 */
+/** 挡住立即运行的那一轮只在等重试时（PLAN_RUN_BUSY 带回的 details）：几个页面在等、这次提前了几个、最早的还要等几秒 */
 export interface BusyRetry {
   jobs: number
   expedited: number
   inS: number
 }
 
-/** 立即运行的结果：running=true 表示没等到结果，抓取仍在后台进行或排队；busy / retry 见 runTask */
+/** 立即运行的结果：running=true 表示没等到这一轮跑完，抓取仍在后台进行或排队；
+ *  stranded=true 表示这一轮没跑完、也没有后台 worker 接着跑，剩下的要等采集服务运行；busy / busyManual / retry 见 runTask */
 export interface RunTaskResult {
   ok: boolean
   got?: number
   detail?: string
   running?: boolean
+  stranded?: boolean
   busy?: boolean
+  busyManual?: boolean
   retry?: BusyRetry
 }
 
@@ -214,6 +217,11 @@ function busyRetryOf(err: ApiError): BusyRetry | undefined {
   const jobs = Number(d.retry_jobs ?? 0)
   if (!Number.isFinite(jobs) || jobs <= 0) return undefined
   return { jobs, expedited: Number(d.expedited_jobs ?? 0) || 0, inS: Math.max(0, Number(d.retry_in_s ?? 0) || 0) }
+}
+
+/** PLAN_RUN_BUSY 的 details.trigger 是 manual：挡住这次的是上一次立即运行（剩下的作业还在后台抓），不是定时抓取 */
+function busyByRunNow(err: ApiError): boolean {
+  return (err.details as { trigger?: unknown } | undefined)?.trigger === 'manual'
 }
 
 export const useCrawlerStore = defineStore('crawler', () => {
@@ -830,10 +838,11 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
   }
 
-  // 立即运行：后端同步跑完才返回，同一进程里的手动运行按到达顺序排队逐个跑。
-  // running=true 表示没等到结果（超时 / 切页取消），抓取仍在后台进行或排队。
-  // busy=true 表示该计划的定时抓取还在进行，后端没有再起一个 run（同样算还在后台抓）；
-  // 它只在等重试时后端把重试提前了，retry 带回几个页面、多久后重试。
+  // 立即运行：后端跑完立即执行这一段才返回，同一进程里的手动运行按到达顺序排队逐个跑。
+  // running=true 表示没等到这一轮跑完：超时 / 切页取消，或返回时剩下的作业还在后台 worker 手里（run_status=running）；
+  // 没有 worker 接着跑时另带 stranded=true。
+  // busy=true 表示该计划还有一轮在抓（定时的，或上一次立即运行，后者带 busyManual），后端没有再起一个 run（同样算还在后台抓）；
+  // 那一轮只在等重试时后端把重试提前了，retry 带回几个页面、多久后重试。
   async function runTask(id: string): Promise<RunTaskResult> {
     pendingRuns.add(id)
     // 不等结果先查一次「正在抓取」，及时出现（不依赖 WebSocket 推送）；同时点多个只查一次
@@ -852,6 +861,11 @@ export const useCrawlerStore = defineStore('crawler', () => {
         const idx = tasks.items.findIndex((x) => x.id === id)
         if (idx >= 0) tasks.items[idx] = { ...tasks.items[idx], ...r.task }
       }
+      // 这一轮还没跑完（got 只是到现在的入库数）：不报完成，先刷新任务卡和「正在抓取」，跑完时结束推送再拉整份
+      if (r.run_status === 'running') {
+        if (watchingTasks()) scheduleRunRefresh(false)
+        return r.workers_active === false ? { ok: true, running: true, stranded: true } : { ok: true, running: true }
+      }
       // 请求路上没收到这个任务的结束推送（推送丢了 / 降级 / 晚到）时这里拉；紧跟着到的推送并进同一个合并窗口
       if (watchingTasks() && _planEndPush.get(id) === endPushBefore) scheduleRunRefresh(true)
       return { ok: true, got: r.got }
@@ -866,7 +880,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
       // 「正在抓取」照常由上面的先行查询刷新，定时 run 跑完时推送会更新任务卡
       if (err instanceof ApiError && err.code === 'PLAN_RUN_BUSY') {
         const retry = busyRetryOf(err)
-        return retry ? { ok: true, running: true, busy: true, retry } : { ok: true, running: true, busy: true }
+        const busy: RunTaskResult = { ok: true, running: true, busy: true }
+        if (busyByRunNow(err)) busy.busyManual = true
+        if (retry) busy.retry = retry
+        return busy
       }
       return { ok: false, detail: describeError(err) }
     } finally {

@@ -23,6 +23,8 @@ from forward_bridge.subscriptions import (
     refresh_sub_cache,
 )
 from integrations.tmdb_match import fetch_tmdb_detail, search_candidates_via_tmdb
+from integrations.tmdb_match.search_result import TmdbSearchError
+from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
 from settings.timeouts import TimeoutCategory, get_timeout
 from tg_bot.common.outmsg import user_error_text
@@ -712,11 +714,20 @@ async def _send_run_menu(chat_id: int, user_id: int, *, page: int = 1, edit_mess
 async def handle_cmd_run(chat_id: int, args: List[str], *, user_id: Optional[int] = None, edit_message_id: Optional[int] = None) -> None:
     # edit_message_id 存在时（按钮路径）原地编辑同一条消息，避免"正在执行"+"已触发"发成两条独立聊天消息。
     # 命令路径（/run）无原消息可编辑，edit_message_id=None 时保持发送新消息。
-    async def _reply(text: str) -> None:
-        if edit_message_id:
-            await tg_edit_message_kb(chat_id, int(edit_message_id), text, reply_markup=None)
-        else:
+    async def _reply(text: str, *, final: bool = False) -> None:
+        if not edit_message_id:
             await tg_send_message(chat_id, text)
+            return
+        mid = int(edit_message_id)
+
+        async def _edit() -> Any:
+            return await tg_edit_message_kb(chat_id, mid, text, reply_markup=None)
+
+        if not final:
+            await _edit()
+            return
+        # 「▶️ 正在执行」之后的结果是最终回执：编辑说不准时改发，免得消息停在「正在执行」、用户再点一次又执行一遍
+        await import_module("tg_bot.common.receipt").deliver_receipt(chat_id=chat_id, message_id=mid, text=text, edit=_edit, scope="mediahelp.run")
 
     if not args:
         await _reply("用法：/run <tmdb_id>")
@@ -730,19 +741,19 @@ async def handle_cmd_run(chat_id: int, args: List[str], *, user_id: Optional[int
         return
     tid, ent, uuid = target
     await _reply(f"▶️ 正在执行：{tid} …")
-    await _trigger_run(_reply, actor_id, ent, uuid)
+    await _trigger_run(_reply, actor_id, tid, ent, uuid)
 
 
-async def _run_all_native(reply: Callable[[str], Awaitable[None]], actor_id: str) -> None:
+async def _run_all_native(reply: Callable[..., Awaitable[None]], actor_id: str) -> None:
     try:
         receipt = await get_native_subscription_backend().batch_run(library_actor("tg", actor_id), uuid4().hex)
     except MediaWorkflowError as exc:
-        await reply(f"⚠️ 原生订阅执行未受理：{exc.code}")
+        await reply(f"⚠️ 原生订阅执行未受理：{exc.code}", final=True)
     else:
-        await reply(f"✅ 批量执行已受理（作业 {receipt['job_id']}）")
+        await reply(f"✅ 批量执行已受理（作业 {receipt['job_id']}）", final=True)
 
 
-async def _run_target(token: str, reply: Callable[[str], Awaitable[None]]) -> Optional[tuple[int, dict, str]]:
+async def _run_target(token: str, reply: Callable[..., Awaitable[None]]) -> Optional[tuple[int, dict, str]]:
     """把 /run 的参数解析成缓存里唯一的一条订阅；解析不了时回复原因并返回 None。"""
     try:
         media_type, tid = _parse_identity_token(token)
@@ -768,17 +779,86 @@ async def _run_target(token: str, reply: Callable[[str], Awaitable[None]]) -> Op
     return tid, ent, uuid
 
 
-async def _trigger_run(reply: Callable[[str], Awaitable[None]], actor_id: str, ent: dict, uuid: str) -> None:
+async def _trigger_run(reply: Callable[..., Awaitable[None]], actor_id: str, tid: int, ent: dict, uuid: str) -> None:
+    if native_selected():
+        await _trigger_native_run(reply, actor_id, ent, uuid)
+        return
     try:
-        if native_selected():
-            receipt = await get_native_subscription_backend().run(library_actor("tg", actor_id), uuid, ent["revision"], uuid4().hex)
-            await reply(f"✅ 执行已受理（作业 {receipt['job_id']}）")
-        else:
-            await mh_execute_subscription(uuid)
-            await reply("✅ 已触发执行")
+        ok, detail = await mh_execute_subscription(uuid)
     except Exception as e:
         biz.warn("⚠️ 媒体订阅执行失败：触发订阅执行时发生异常。建议检查订阅状态与后端服务连通性。", 错误=str(e), exc_info=True)
-        await reply(user_error_text("执行", e))
+        await reply(user_error_text("执行", e), final=True)
+        return
+    # MediaHelp 回 5xx、404 这类失败时不抛异常，只返回 (False, 响应片段)：执行其实没成
+    if not ok:
+        biz.warn(
+            "⚠️ 媒体订阅执行失败：MediaHelp 没有接受这次执行。可能原因：订阅已被删除或 MediaHelp 服务异常。建议：在 MediaHelp 里确认这条订阅还在，再重试。",
+            tmdb_id=tid,
+            订阅=uuid,
+            响应=str(detail or "")[:200],
+        )
+        await reply(user_error_text("执行"), final=True)
+        return
+    await reply("✅ 已触发执行", final=True)
+
+
+async def _trigger_native_run(reply: Callable[..., Awaitable[None]], actor_id: str, ent: dict, uuid: str) -> None:
+    try:
+        receipt = await get_native_subscription_backend().run(library_actor("tg", actor_id), uuid, ent["revision"], uuid4().hex)
+    except Exception as e:
+        biz.warn("⚠️ 媒体订阅执行失败：触发订阅执行时发生异常。建议检查订阅状态与后端服务连通性。", 错误=str(e), exc_info=True)
+        await reply(user_error_text("执行", e), final=True)
+        return
+    await reply(f"✅ 执行已受理（作业 {receipt['job_id']}）", final=True)
+
+
+_TMDB_KEY_MISSING_TEXT = "⚠️ 未配置 TMDB_API_KEY（TMDB v3 API Key），无法搜索"
+_TMDB_SEARCH_FAILURE_TEXT = {
+    "missing_api_key": _TMDB_KEY_MISSING_TEXT,
+    "authentication_failed": "⚠️ TMDB 拒绝了 TMDB_API_KEY（无效或已失效），无法搜索。请到配置页「TMDB」重新填写，点「测试 Key」确认",
+    "rate_limited": "⚠️ TMDB 请求太频繁被限流了，请过一会儿再搜",
+}
+_TMDB_SEARCH_FAILURE_CAUSE = {
+    "network_error": "连不上 TMDB",
+    "service_unavailable": "TMDB 服务异常",
+    "http_error": "TMDB 返回错误",
+    "invalid_response": "TMDB 返回的数据不对",
+}
+
+
+def _tmdb_search_failure_text(exc: TmdbSearchError) -> str:
+    reason = str(getattr(exc, "reason", "") or "")
+    text = _TMDB_SEARCH_FAILURE_TEXT.get(reason)
+    if text:
+        return text
+    return f"⚠️ TMDB 暂时搜不了（{_TMDB_SEARCH_FAILURE_CAUSE.get(reason, '搜索没有完成')}），请稍后再试"
+
+
+async def _subscribe_single_hit(chat_id: int, user_id: int, query: str, candidate: dict) -> None:
+    """/search 只有一个候选时直接订阅：原生后端受理，或者在 MediaHelp 建订阅任务。"""
+    p = await build_subscribe_payload(
+        tmdbid=(candidate.get("tmdb_id")),
+        name=(candidate.get("title")),
+        type=(candidate.get("media_type")),
+        year=(candidate.get("year")),
+        season=None,
+        source_tag="🔍 搜索订阅",
+        source_label="关键词",
+        source_value=str(query or ""),
+    )
+    if native_selected():
+        try:
+            await ensure_native_from_payload(p, actor=library_actor("tg", str(user_id)))
+        except MediaWorkflowError as exc:
+            await tg_send_message(chat_id, f"⚠️ 原生订阅未受理：{exc.code}")
+        else:
+            await tg_send_message(chat_id, f"✅ 订阅已受理\n- TMDB：{p.tmdbid}\n- 标题：{p.name or ''}")
+        return
+    ok, detail = await create_mediahelp_sub_task(p)
+    if ok:
+        await tg_send_message(chat_id, f"✅ 已创建订阅\n- TMDB：{p.tmdbid}\n- 标题：{p.name or ''}")
+    else:
+        await tg_send_message(chat_id, f"⚠️ 创建订阅失败：{detail}")
 
 
 async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscribe: bool = True) -> None:
@@ -787,8 +867,18 @@ async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscr
         await tg_send_message(chat_id, "用法：/search <关键词> 或 /s <关键词>")
         return
 
-    # Search TMDB candidates
-    cands = await search_candidates_via_tmdb(q, max_candidates=8)
+    # 缺 Key 时搜索恒为空，说明真实原因，别让用户以为只是没搜到
+    if not str(getattr(get_settings(), "TMDB_API_KEY", "") or "").strip():
+        await tg_send_message(chat_id, _TMDB_KEY_MISSING_TEXT)
+        return
+
+    # Search TMDB candidates；搜索失败（Key 无效、限流、连不上）会抛 TmdbSearchError，回一句原因，别说成「没找到」
+    try:
+        cands = await search_candidates_via_tmdb(q, max_candidates=8)
+    except TmdbSearchError as exc:
+        biz.warn("⚠️ TG /search 搜索 TMDB 失败：已把原因回给用户。建议：按原因检查 TMDB_API_KEY 或网络。", 原因=str(exc))
+        await tg_send_message(chat_id, _tmdb_search_failure_text(exc))
+        return
     if not cands:
         await tg_send_message(chat_id, "📭 未找到匹配的 TMDB 条目")
         return
@@ -818,30 +908,7 @@ async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscr
 
     # If only one hit, subscribe directly.
     if len(cands_dict) == 1:
-        c0 = cands_dict[0]
-        p = await build_subscribe_payload(
-            tmdbid=(c0.get("tmdb_id")),
-            name=(c0.get("title")),
-            type=(c0.get("media_type")),
-            year=(c0.get("year")),
-            season=None,
-            source_tag="🔍 搜索订阅",
-            source_label="关键词",
-            source_value=str(q or ""),
-        )
-        if native_selected():
-            try:
-                await ensure_native_from_payload(p, actor=library_actor("tg", str(user_id)))
-            except MediaWorkflowError as exc:
-                await tg_send_message(chat_id, f"⚠️ 原生订阅未受理：{exc.code}")
-            else:
-                await tg_send_message(chat_id, f"✅ 订阅已受理\n- TMDB：{p.tmdbid}\n- 标题：{p.name or ''}")
-            return
-        ok, detail = await create_mediahelp_sub_task(p)
-        if ok:
-            await tg_send_message(chat_id, f"✅ 已创建订阅\n- TMDB：{p.tmdbid}\n- 标题：{p.name or ''}")
-        else:
-            await tg_send_message(chat_id, f"⚠️ 创建订阅失败：{detail}")
+        await _subscribe_single_hit(chat_id, user_id, q, cands_dict[0])
         return
 
     await asyncio.to_thread(init_db)

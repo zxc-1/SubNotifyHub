@@ -34,7 +34,7 @@ from .config import (
     log,
     verify_forward_token,
 )
-from .http_client import login_mediahelp, persist_mediahelp_token_to_env
+from .http_client import persist_mediahelp_token_to_env, request_mediahelp_login, save_mediahelp_login
 from .models import ForwardDataResponse
 from .notifications import notify_mediahelp
 from .route_dependencies import ensure_enabled
@@ -92,7 +92,8 @@ _ROUTE_SHARED_EXPORTS = (
     json,
     get_mediahelp_base,
     log,
-    login_mediahelp,
+    request_mediahelp_login,
+    save_mediahelp_login,
     persist_mediahelp_token_to_env,
     notify_mediahelp,
     get_sub_entry,

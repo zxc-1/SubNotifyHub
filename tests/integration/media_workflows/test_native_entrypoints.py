@@ -109,7 +109,15 @@ async def test_forward_and_rex_use_local_sessions_and_the_same_native_definition
     from rex_bridge.routes import router as rex_router
     from rex_bridge.service import RexService
 
-    for name in ("login_mediahelp", "persist_mediahelp_token_to_env", "refresh_sub_cache", "notify_mediahelp", "get_sub_entry"):
+    mediahelp_operations = (
+        "request_mediahelp_login",
+        "save_mediahelp_login",
+        "persist_mediahelp_token_to_env",
+        "refresh_sub_cache",
+        "notify_mediahelp",
+        "get_sub_entry",
+    )
+    for name in mediahelp_operations:
         monkeypatch.setattr(f"forward_bridge.routes.{name}", prohibit_mediahelp)
     db, _, values = native_env
     values.ENABLE_SEASON_FILTER = True

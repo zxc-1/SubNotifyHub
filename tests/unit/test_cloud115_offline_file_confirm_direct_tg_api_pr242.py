@@ -77,6 +77,7 @@ def _load_offline_file_confirm_with_live_tg_api(monkeypatch) -> tuple[ModuleType
     tg_bot_api.tg_edit_message_clear_kb = _noop_async
     tg_bot_api.tg_edit_message_kb = _noop_async
     tg_bot_api.tg_send_message_ret = _noop_async
+    tg_bot_api.tg_delete_message = _noop_async
     tg_bot_api.tg_clear_keyboard = _clear_keyboard
 
     outmsg = ModuleType("tg_bot.common.outmsg")

@@ -70,6 +70,7 @@ class _Progress:
 
     def __init__(self) -> None:
         self.failed: list[str] = []
+        self.finished: list[tuple[str, object, bool]] = []
 
     def start_heartbeat(self, **_kwargs: object) -> tuple[_NoopTask, _NoopStop]:
         return _NoopTask(), _NoopStop()
@@ -80,8 +81,9 @@ class _Progress:
     async def set_with_kb(self, *_args: object, **_kwargs: object) -> None:
         return None
 
-    async def done_ok(self, *_args: object, **_kwargs: object) -> None:
-        return None
+    async def finish_with_kb(self, text: str, reply_markup: object, *, keep_title: bool = True) -> int:
+        self.finished.append((text, reply_markup, keep_title))
+        return self.message_id
 
     async def done_fail(self, text: str) -> None:
         self.failed.append(text)
@@ -205,3 +207,5 @@ async def test_fetch_job_reuses_resource_page_full_url_without_api_refetch(monke
 
     assert progress.failed == []
     assert rendered == [DIRECT_RESOURCE["full_url"]]
+    # 链接页就是最终回执：整页写入、不挂进度标题，之后不会再被 done_ok 覆盖。
+    assert progress.finished == [("done", {"inline_keyboard": []}, False)]

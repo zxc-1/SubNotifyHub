@@ -414,10 +414,11 @@ async def finalize_quick_subscribe(ctx: Any, state: Any, *, deps: Any) -> bool |
         except MediaWorkflowError as exc:
             await ctx.pm.done_fail(f"原生订阅未受理：{exc.code}")
             return False
-        await ctx.pm.set_with_kb(
+        # 和下面 MediaHelp 的回执一样写成最终回执：心跳不再改它，编辑说不准时改发，不挂「⏳ 处理中」标题
+        await ctx.pm.finish_with_kb(
             f"✅ 订阅已受理\n- TMDB：{ctx.tmdb_id}\n- 标题：{payload.name or ''}",
-            reply_markup={"inline_keyboard": []},
-            throttle_ms=0,
+            {"inline_keyboard": []},
+            keep_title=False,
         )
         return True
     ok, detail = await deps.create_mediahelp_sub_task(payload)
@@ -426,10 +427,11 @@ async def finalize_quick_subscribe(ctx: Any, state: Any, *, deps: Any) -> bool |
         return False
 
     extra = f"\n- 季：S{int(state.season_i):02d}" if state.season_i is not None else ""
-    await ctx.pm.set_with_kb(
+    # 最终回执：写完以后心跳和超预算提示不再改这条消息，编辑说不准时改发；结果页不挂「⏳ 处理中」标题
+    await ctx.pm.finish_with_kb(
         f"✅ 已创建订阅\n- TMDB：{ctx.tmdb_id}{extra}\n- 标题：{payload.name or ''}",
-        reply_markup={"inline_keyboard": []},
-        throttle_ms=0,
+        {"inline_keyboard": []},
+        keep_title=False,
     )
     return True
 
@@ -450,7 +452,7 @@ async def finalize_regular_subscription(ctx: Any, state: Any, *, deps: Any) -> N
     body = (getattr(reply, "text", "") or "").strip()
     final_text = header + (("\n\n" + body) if body else "")
     final_keyboard = getattr(reply, "reply_markup", None) or {"inline_keyboard": []}
-    await ctx.pm.set_with_kb(final_text, reply_markup=final_keyboard, throttle_ms=0)
+    await ctx.pm.finish_with_kb(final_text, final_keyboard, keep_title=False)
 
 
 async def subscribe_and_finalize_stage(ctx: Any, state: Any, *, deps: Any) -> None:

@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from application.usecases.subscription_entrypoints import native_selected
 from forward_bridge import routes as canonical
+from forward_bridge.login_guard import client_key, get_login_guard, rate_limited_response
 from forward_bridge.native_auth import native_bridge_auth
 from forward_bridge.notify_ctx import defer_login_success_notifications, get_notify_ctx, reset_notify_ctx, set_notify_ctx
 
@@ -78,13 +79,19 @@ class RexService:
             ttl = session_ttl()
             token = await self.sessions.issue(binding, ttl_sec=ttl)
             return JSONResponse({"access_token": token, "token_type": "bearer", "success": True, "expires_in": ttl})
+        # 锁住的来源不管提交什么用户名都是 429，探不出绑定的账号。
+        key = client_key(request)
+        retry = get_login_guard().retry_after(key)
+        if retry:
+            return rex_reply(read_forward(rate_limited_response(retry)))
         binding = self.binding()
-        if username.strip() != binding.username:
-            raise HTTPException(401, "invalid credentials")
         ttl = session_ttl()
-        # Cache refresh can also reauthenticate upstream before the Rex session exists.
+        # 用户名不对也照样请求 MediaHelp：canonical 只保存绑定账号的登录结果，用户名不对回和密码错同一个 401，
+        # 状态码和耗时都跟用户名对不对无关。Cache refresh can also reauthenticate upstream before the Rex session exists.
         with defer_login_success_notifications():
-            result = read_forward(await self._canonical_call(canonical.handle_login_access_token, request, notify_success=False))
+            result = read_forward(
+                await self._canonical_call(canonical.handle_login_access_token, request, notify_success=False, bound_username=binding.username)
+            )
         if not result.ok:
             return rex_reply(result)
         if self.binding() != binding or self.runtime_username() != binding.username:

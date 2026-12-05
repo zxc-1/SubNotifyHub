@@ -13,7 +13,7 @@ from application.errors import AppError, TemporaryError
 from application.usecases.ingest_emby_webhook import ingest_emby_webhook
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger, get_trace_id
-from core.webhook_security import get_remote_ip, verify_emby_webhook
+from core.webhook_security import get_remote_ip, secret_matches, verify_emby_webhook
 from domain.media_workflows.errors import MediaWorkflowError
 from notifier.worker import NotificationWorker
 from services.dedup.services.ingest_monitor_hook import schedule_ingest_monitor
@@ -38,6 +38,8 @@ class Cd2WebhookContext:
     normalized_status: str = "unknown"
     progress_int: int | None = None
     terminal: bool = False
+    # False：本地任务已是终态，这次回调没有改动任何字段（重复/迟到的回调）。
+    applied: bool = True
     title: str = ""
     notify_message: str = ""
 
@@ -239,10 +241,10 @@ async def emby_webhook(request: Request) -> JSONResponse:
 
 @router.post("/cd2/task")
 async def cd2_task_webhook(request: Request) -> JSONResponse:
-    """CD2 task status webhook (optional).
+    """Task status callback for user scripts (optional).
 
-    This endpoint is safe to leave enabled even if CD2 doesn't support callbacks.
-    If you configure a secret, you can require it via header `X-CD2-Token` or query `token`.
+    CloudDrive2 never calls this itself; task status comes from the background poller. A callback must carry the
+    configured secret via header `X-CD2-Token` or query `token`; with no secret configured every call gets 403.
     Payload best-effort supports:
       {task_id|id, status|state, progress, error|message, result_paths}
     """
@@ -290,14 +292,19 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
         )
         return error_response(ErrorCodes.CONTEXT_NOT_READY, "crawler_config_not_ready", status_code=503)
 
-    if secret:
-        token = (request.headers.get("X-CD2-Token") or request.query_params.get("token") or "").strip()
-        if token != secret:
-            biz.warn(
-                "⚠️ CD2 Webhook 已拒绝：token 校验失败，当前请求不会更新本地任务。建议检查 X-CD2-Token 或 token 参数是否与配置一致。",
-                reason="cd2_token_mismatch",
-            )
-            return error_response(ErrorCodes.FORBIDDEN, "forbidden", status_code=403)
+    if not secret:
+        biz.warn(
+            "⚠️ CD2 Webhook 已拒绝：未配置回调 Secret，不接受未鉴权的回调；任务状态仍由后台轮询更新。建议：需要回调时在配置页 CD2 面板设置回调 Secret。",
+            reason="cd2_secret_not_configured",
+        )
+        return error_response(ErrorCodes.FORBIDDEN, "webhook_secret_not_configured", status_code=403)
+    token = (request.headers.get("X-CD2-Token") or request.query_params.get("token") or "").strip()
+    if not secret_matches(token, secret):
+        biz.warn(
+            "⚠️ CD2 Webhook 已拒绝：token 校验失败，当前请求不会更新本地任务。建议检查 X-CD2-Token 或 token 参数是否与配置一致。",
+            reason="cd2_token_mismatch",
+        )
+        return error_response(ErrorCodes.FORBIDDEN, "forbidden", status_code=403)
 
     try:
         payload = await request.json()
@@ -412,7 +419,7 @@ async def apply_task_transition(context: Cd2WebhookContext) -> None:
     context.terminal = context.normalized_status in ("success", "failed")
 
     try:
-        await cd2_update_poll_result(
+        context.applied = await cd2_update_poll_result(
             context.pool,
             task_id=str((context.row or {}).get("id")),
             remote_status=context.normalized_status,
@@ -454,6 +461,14 @@ def _build_cd2_notify_message(context: Cd2WebhookContext) -> str:
 
 
 async def emit_side_effects(context: Cd2WebhookContext) -> None:
+    if not context.applied:
+        biz.info(
+            "ℹ️ CD2 回调已忽略：本地任务已是终态（完成或失败），重复或迟到的回调不会改写状态，也不会再发通知。无需操作。",
+            远端任务ID=context.task_id,
+            回调状态=context.normalized_status,
+            reason="already_terminal",
+        )
+        return
     if not context.terminal:
         biz.info(
             "ℹ️ CD2 任务状态已更新：任务仍在进行中。无需操作。",
@@ -493,6 +508,8 @@ async def emit_side_effects(context: Cd2WebhookContext) -> None:
 
 
 def build_webhook_response(context: Cd2WebhookContext) -> JSONResponse:
+    if not context.applied:
+        return success_response(data={"status": "IGNORED", "reason": "already_terminal"})
     return success_response(
         data={
             "status": "UPDATED",

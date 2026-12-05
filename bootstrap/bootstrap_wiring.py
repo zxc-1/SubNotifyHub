@@ -384,13 +384,9 @@ def build_notifier_chain(*, app: Any, settings: Any, task_registry: TaskRegistry
     register_builtins(reg)
 
     try:
-        from integrations.telegram_client import TelegramBotCaller
+        from integrations.telegram_caller_deps import inject_telegram_caller
 
-        tok = str(getattr(settings, "TG_BOT_TOKEN", "") or "").strip()
-        if tok:
-            caller = TelegramBotCaller(token=tok, timeout=20.0)
-            # Provide multiple keys for compatibility with different notifiers.
-            reg.set_deps(tg=caller, telegram=caller, telegram_caller=caller, tg_caller=caller)
+        inject_telegram_caller(reg, settings)
     except Exception as e:
         _warn_bootstrap(
             "⚠️ Telegram 适配器初始化失败：已忽略 Telegram caller 依赖注入失败，Telegram 通知功能可能不可用。建议：检查 TG_BOT_TOKEN 与 telegram client 依赖。",
@@ -405,6 +401,8 @@ def build_notifier_chain(*, app: Any, settings: Any, task_registry: TaskRegistry
     notifier: Notifier = build_notifier(settings, downstream=hooked_base, task_registry=task_registry, registry=reg)
     try:
         app.state.notifier = notifier
+        # 保存配置后重建通知链要用同一个注册表：插件渠道和注入的 TG caller 都在这里。
+        app.state.notifier_registry = reg
     except (ValueError, TypeError, AttributeError) as e:
         _warn_bootstrap(
             f"⚠️ 通知器状态绑定失败：已忽略 app.state 绑定失败，返回的 notifier 实例仍可使用。建议：检查 app.state 是否可写。原因={type(e).__name__}",

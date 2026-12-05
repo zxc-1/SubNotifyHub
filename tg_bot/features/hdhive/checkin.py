@@ -20,7 +20,7 @@ import base64
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, List
+from typing import Any, Callable, List
 
 import httpx
 
@@ -77,7 +77,9 @@ def _parse_accounts_from_settings() -> List[HDHiveAccount]:
         biz.fail(
             "❌ HDHive 多账号解析失败：HDHIVE_ACCOUNTS 不是合法 JSON，无法执行签到。建议：检查是否为 JSON 数组格式。",
             配置项="HDHIVE_ACCOUNTS",
-            样例=(raw[:160] + ("…" if len(raw) > 160 else "")),
+            # 原文含账号密码，只记长度/类型
+            长度=len(raw),
+            错误类型=type(e).__name__,
             exc=e,
         )
         return []
@@ -750,7 +752,7 @@ def _record_last_checkin(username: str, r: dict) -> str:
     return ts
 
 
-def checkin_all_accounts() -> list[dict[str, Any]]:
+def checkin_all_accounts(on_result: Callable[[list[dict[str, Any]], int], None] | None = None) -> list[dict[str, Any]]:
     from services.hdhive.checkin_runner import checkin_all_accounts as run_checkin_all_accounts
 
-    return run_checkin_all_accounts()
+    return run_checkin_all_accounts(on_result=on_result)

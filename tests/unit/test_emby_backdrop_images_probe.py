@@ -199,3 +199,43 @@ async def test_covers_fast_probe_parses_string_false_emby_images(monkeypatch: py
     assert result is None
     assert tmdb_meta is None
     assert calls == ["tmdb"]
+
+
+@pytest.mark.asyncio
+async def test_wait_for_emby_fanart_stops_when_refetch_cannot_be_parsed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 回查拿到的条目解析不了是确定性的失败：以前会不等待直接进入下一轮，在 max_wait 之内连续请求 Emby。
+    from domain.models import LocalMeta
+    from notifier.service import enrich_covers as cover_core
+    from notifier.service import enrich_covers_probe_ops as probe_ops
+
+    calls: list[str] = []
+
+    async def _fake_refetch(item_id: str, *, stats=None):
+        calls.append(item_id)
+        return {"Id": item_id, "Name": None, "Type": 123}, None
+
+    def _unparseable(**kwargs):
+        return None
+
+    monkeypatch.setattr(cover_core, "_refetch_item_from_emby", _fake_refetch)
+    monkeypatch.setattr(probe_ops, "build_fresh_local_meta", _unparseable)
+
+    result = await probe_ops.wait_for_emby_fanart(
+        item_id="42",
+        local_meta=LocalMeta(title="T"),
+        item_raw={},
+        tmdb_meta=None,
+        nfo_meta=None,
+        is_adult=False,
+        library_name=None,
+        poster_path="/p.jpg",
+        poster_url=None,
+        fanart_path=None,
+        fanart_url=None,
+        max_wait=2,
+        interval=1,
+    )
+
+    assert calls == ["42"]
+    assert result[0] == "/p.jpg"
+    assert result[2] is None and result[3] is None

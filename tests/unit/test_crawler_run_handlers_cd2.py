@@ -37,6 +37,7 @@ def _install_fake_cd2_module(
     *,
     verify_exc: Exception | None = None,
     verify_cd2_error_message: str | None = None,
+    verify_result: dict[str, object] | None = None,
 ) -> dict[str, object]:
     seen: dict[str, object] = {}
 
@@ -51,13 +52,18 @@ def _install_fake_cd2_module(
     class FakeCd2Client:
         def __init__(self, config) -> None:
             seen["client_config"] = config
+            self.config = config
 
-        async def verify(self) -> None:
+        async def verify(self) -> dict[str, object]:
             seen["verify_called"] = True
             if verify_cd2_error_message is not None:
                 raise FakeCd2Error(verify_cd2_error_message)
             if verify_exc is not None:
                 raise verify_exc
+            if verify_result is not None:
+                return verify_result
+            # 与真实 Cd2Client.verify 一致：返回实际探测的目录（default_dir，未配置时为 "/"）。
+            return {"ok": True, "path": self.config.kwargs["default_dir"] or "/"}
 
         async def aclose(self) -> None:
             seen["closed"] = True
@@ -116,7 +122,7 @@ async def test_test_cd2_builds_config_with_request_priority_and_success_envelope
         "cloud_name": "request-cloud",
         "cloud_account_id": "request-account",
     }
-    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已成功连接并读取根目录"})
+    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已连接并读取目录 /global/save/path"})
 
 
 @pytest.mark.asyncio
@@ -145,7 +151,7 @@ async def test_test_cd2_closes_transient_grpc_client_in_finally(monkeypatch: pyt
 
     assert seen["verify_called"] is True
     assert seen["closed"] is True
-    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已成功连接并读取根目录"})
+    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已连接并读取目录 /global/save/path"})
 
 
 @pytest.mark.asyncio
@@ -358,3 +364,27 @@ async def test_test_cd2_maps_cd2_module_import_failure_to_test_failed(monkeypatc
     )
 
     assert resp == _resp_err("CD2_TEST_FAILED", "CD2 测试失败：broken cd2 import")
+
+
+@pytest.mark.asyncio
+async def test_test_cd2_says_missing_save_dir_will_be_created(monkeypatch: pytest.MonkeyPatch) -> None:
+    cur = SimpleNamespace(
+        deliver_cd2_base_url="http://127.0.0.1:19798",
+        deliver_cd2_url="",
+        deliver_cd2_mode="cloudapi",
+        deliver_cd2_username="user",
+        deliver_cd2_password="pass",
+        deliver_cd2_grpc_addr="",
+        deliver_cd2_token="",
+        deliver_cd2_api_key="",
+        deliver_cd2_save_path="/115open/新目录",
+        deliver_cd2_auto_mkdir=True,
+        deliver_cd2_cloud_name="",
+        deliver_cd2_cloud_account_id="",
+    )
+    _install_fake_cd2_module(monkeypatch, verify_result={"ok": True, "path": "/115open", "missing_dir": "/115open/新目录"})
+    monkeypatch.setattr("crawler.config.load_crawler_config", lambda: cur)
+
+    resp = await run_handlers.test_cd2(run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err), cfg={})
+
+    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已连接并读取目录 /115open；保存目录 /115open/新目录 还不存在，第一次投递时会自动创建"})

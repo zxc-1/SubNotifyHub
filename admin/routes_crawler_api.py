@@ -1014,11 +1014,14 @@ async def run_task(
     _user: str = Depends(get_admin_user),
 ) -> dict[str, Any]:
     resp = await _uc(request).run_plan_once(plan_id=id)
-    ok, _, error = _unwrap_uc(resp)
+    ok, data, error = _unwrap_uc(resp)
     if not ok:
         return {"success": False, "data": None, "error": error}
     task = await _task_by_plan_id(request, id)
-    return ok_envelope({"task": task, "got": int(task.get("lastCount") or 0)})
+    # 这一轮可能还没跑完（run_status=running：剩下的作业在后台 worker 手里，workers_active=False 时没人接着跑），前端据此不报「完成」
+    run = data if isinstance(data, dict) else {}
+    tail = {"run_status": str(run.get("run_status") or ""), "workers_active": bool(run.get("workers_active"))}
+    return ok_envelope({"task": task, "got": int(task.get("lastCount") or 0), **tail})
 
 
 # ---------------------------------------------------------------------------

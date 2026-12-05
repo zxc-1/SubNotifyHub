@@ -135,6 +135,29 @@ def test_tasks_run_routes_to_run_plan_once_via_api(client: TestClient, stub_uc: 
     assert data["got"] == 0
 
 
+# 采集服务开着时立即运行跑完自己那段就返回，剩下的作业还在后台 worker 手里；前端据此不报「完成」。
+# 读不到这一轮的状态（没有 run_status）时按原来的处理，当作跑完。
+@pytest.mark.parametrize(
+    ("run", "expected"),
+    [
+        ({"run_status": "running", "workers_active": True}, {"run_status": "running", "workers_active": True}),
+        ({"run_status": "running", "workers_active": False}, {"run_status": "running", "workers_active": False}),
+        ({"run_status": "success", "workers_active": True}, {"run_status": "success", "workers_active": True}),
+        ({}, {"run_status": "", "workers_active": False}),
+    ],
+    ids=["tail-in-workers", "tail-nobody-runs", "finished", "status-unknown"],
+)
+def test_tasks_run_reports_whether_the_run_is_still_going(client: TestClient, stub_uc: StubUsecase, run: dict[str, Any], expected: dict[str, Any]) -> None:
+    plan = _three_source_plan()
+    stub_uc._set("run_plan_once", {"ok": True, "data": {"run_id": "run-http-only-1", "plan_id": plan["id"], **run}, "meta": {}, "error": None})
+    stub_uc._set("list_plans", {"ok": True, "data": {"plans": [plan]}, "meta": {}, "error": None})
+    stub_uc._set("list_runs", {"ok": True, "data": {"runs": []}, "meta": {}, "error": None})
+
+    data = _ok_data(client.post("/admin/crawler/api/tasks/run?id=p-http-only-1").json())
+
+    assert {key: data[key] for key in expected} == expected
+
+
 @pytest.mark.asyncio
 async def test_run_plan_once_processes_three_source_jobs_through_http_queue(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Pool:
@@ -158,7 +181,7 @@ async def test_run_plan_once_processes_three_source_jobs_through_http_queue(monk
         assert plan_id == "p-http-only-1"
         return {**_three_source_plan(), "discover_mode": "stop_tid"}
 
-    async def fake_find_live_scheduled_run(pool_arg, *, plan_id, workers_active, stale_after_s):  # type: ignore[no-untyped-def]
+    async def fake_find_live_run(pool_arg, *, plan_id, workers_active, stale_after_s):  # type: ignore[no-untyped-def]
         del plan_id, workers_active, stale_after_s
         assert pool_arg is pool
         return None
@@ -205,7 +228,7 @@ async def test_run_plan_once_processes_three_source_jobs_through_http_queue(monk
     monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_JOBS", "10")
     monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ensure_pool)
     monkeypatch.setattr(crawler_runtime, "get_plan", fake_get_plan)
-    monkeypatch.setattr(crawler_runtime, "find_live_scheduled_run", fake_find_live_scheduled_run)
+    monkeypatch.setattr(crawler_runtime, "find_live_run", fake_find_live_run)
     monkeypatch.setattr(crawler_runtime, "create_run", fake_create_run)
     monkeypatch.setattr(crawler_runtime, "plan_tick", fake_plan_tick)
     monkeypatch.setattr(crawler_runtime, "pick_one_job_for_run", fake_pick_one_job_for_run)

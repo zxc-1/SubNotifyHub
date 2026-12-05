@@ -453,6 +453,9 @@ def _build_login_failed_lines(data: Dict[str, Any], ts: Optional[str]) -> List[s
     if status_code is not None and str(status_code).strip() != "":
         lines.append(f"📡 HTTP 状态码：{status_code}")
     lines.append(f"📄 原因：{reason}" if reason else "📄 原因：MediaHelp 登录失败。")
+    suppressed = data.get("suppressed_failures")
+    if isinstance(suppressed, int) and not isinstance(suppressed, bool) and suppressed > 0:
+        lines.append(f"📄 上次通知后又失败了 {suppressed} 次（为避免刷屏未逐条通知）。")
     lines.append("📄 说明：登录失败，请手动登录后重试。")
     lines.append(f"👉 登录入口：{_login_entry(data)}")
     _append_ts(lines, ts)

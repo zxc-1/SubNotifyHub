@@ -62,7 +62,9 @@ async def test_hdhive_workflow_separates_planner_lock_and_executor() -> None:
 
 
 @pytest.mark.asyncio
-async def test_hdhive_planner_invalid_cron_stops_loop_and_skips_execution() -> None:
+@pytest.mark.parametrize("stopped_during_backoff", [False, True])
+async def test_hdhive_planner_invalid_cron_backs_off_instead_of_stopping(stopped_during_backoff: bool) -> None:
+    # 无效 Cron 以前直接让签到服务停到下次重启；现在等 10 分钟再按最新配置重排，改对了就能恢复。
     planner_module = _load_module(
         "core.services.hdhive_checkin_planner",
         hint="缺少 core.services.hdhive_checkin_planner，Task 15 planner owner 尚未拆出",
@@ -73,7 +75,7 @@ async def test_hdhive_planner_invalid_cron_stops_loop_and_skips_execution() -> N
             return False
 
         async def wait(self) -> None:
-            raise AssertionError("无效 cron 不应进入 wait 分支")
+            raise AssertionError("退避等待应走 _wait_backoff")
 
     warnings: list[tuple[str, dict[str, object]]] = []
 
@@ -91,13 +93,22 @@ async def test_hdhive_planner_invalid_cron_stops_loop_and_skips_execution() -> N
         set_schedule_cache=lambda payload: (_ for _ in ()).throw(AssertionError("不应写调度缓存")),
         logger=_Logger(),
     )
+    waits: list[float] = []
+
+    async def _fake_backoff(*, seconds: float) -> bool:
+        waits.append(seconds)
+        return stopped_during_backoff
+
+    planner._wait_backoff = _fake_backoff
 
     plan = await planner.plan()
 
     assert plan.mode == "cron"
-    assert plan.should_continue_loop is False
     assert plan.should_execute is False
+    assert plan.should_continue_loop is (not stopped_during_backoff)
+    assert waits == [600]
     assert warnings and "cron 无效" in warnings[0][0]
+    assert warnings[0][1]["cron"] == "bad cron"
 
 
 @pytest.mark.asyncio
@@ -315,3 +326,36 @@ async def test_hdhive_scheduled_group_stays_info_when_checkin_recovers_from_warn
     assert all(r.levelname != "WARNING" for r in finish_records)
     assert any("✅ 完成（含跳过） HDHive 自动签到(定时)" in r.getMessage() for r in finish_records)
     assert not any("⚠️ 完成（含跳过） HDHive 自动签到(定时)" in r.getMessage() for r in finish_records)
+
+
+@pytest.mark.asyncio
+async def test_scheduled_checkin_notice_only_mentions_tg_chat_id_when_a_bot_is_set_up(monkeypatch) -> None:
+    from core.services import hdhive_checkin as service_module
+    from settings.runtime import reload_settings
+
+    warned: list[str] = []
+    sent: list[dict[str, object]] = []
+
+    class _Telegram:
+        async def call_json(self, method: str, *, params: dict[str, object]) -> dict[str, object]:
+            sent.append({"method": method, **params})
+            return {"ok": True}
+
+    monkeypatch.setattr(service_module.biz, "warn_once", lambda msg, *args, **kw: warned.append(str(msg)))
+    monkeypatch.delenv("TG_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TG_CHAT_ID", raising=False)
+    reload_settings()
+
+    # 没配机器人：本来就不发，不提示 TG_CHAT_ID
+    await service_module._notify_scheduled_checkin(_Telegram(), "签到汇总")
+    assert warned == [] and sent == []
+
+    monkeypatch.setenv("TG_BOT_TOKEN", "123:abc")
+    reload_settings()
+    await service_module._notify_scheduled_checkin(_Telegram(), "签到汇总")
+    assert any("TG_CHAT_ID" in msg for msg in warned) and sent == []
+
+    monkeypatch.setenv("TG_CHAT_ID", "-1001,-1002")
+    reload_settings()
+    await service_module._notify_scheduled_checkin(_Telegram(), "签到汇总")
+    assert [(m["method"], m["chat_id"], m["text"]) for m in sent] == [("sendMessage", -1001, "签到汇总"), ("sendMessage", -1002, "签到汇总")]

@@ -47,7 +47,9 @@ async def test_native_tg_search_menu_run_batch_and_share_without_legacy_calls(na
     from tg_bot.features.mediahelp import handlers
     from tg_bot.features.share import share_usecase
 
-    db, backend, _ = native_env
+    db, backend, values = native_env
+    # /search 没配 TMDB Key 时直接回原因、不去搜；这里搜索本身换成了替身，只需要「已配置」
+    values.TMDB_API_KEY = "fixture-tmdb-key"
     messages = []
 
     async def send(_chat_id, text, **_options):
@@ -165,8 +167,9 @@ async def test_native_search_choice_checks_pending_age_and_confirms_selected_ite
     from tg_bot.features.mediahelp import handlers
     from tg_bot.features.share import callbacks
 
-    db, _, _ = native_env
-    menus, edits = [], []
+    db, _, values = native_env
+    values.TMDB_API_KEY = "fixture-tmdb-key"  # 同上：/search 先要求已配置 TMDB Key
+    menus, edits, answers = [], [], []
 
     async def send(_chat_id, text, **options):
         menus.append(options["reply_markup"]["inline_keyboard"])
@@ -176,7 +179,7 @@ async def test_native_search_choice_checks_pending_age_and_confirms_selected_ite
         return True
 
     async def ack(*args):
-        pass
+        answers.append(args)
 
     async def search(query, *, max_candidates):
         return [SimpleNamespace(tmdb_id=number, media_type="movie", title=f"Fixture {number}", year=2024, extra={}) for number in (32, 44)]
@@ -207,7 +210,9 @@ async def test_native_search_choice_checks_pending_age_and_confirms_selected_ite
 
     if not expired:
         await pick(8)
-        assert "无权限" in edits[-1]
+        # 别人点的只弹窗，不改发起人的候选消息（main #323 起，以前改成「无权限」并清掉按钮）
+        assert "无权限" in answers[-1][1] and answers[-1][2:] == (True,)
+        assert edits == []
         assert await db.fetchall("SELECT tmdb_id FROM mw_subscriptions") == []
     await pick(7)
     if expired:
@@ -217,8 +222,11 @@ async def test_native_search_choice_checks_pending_age_and_confirms_selected_ite
         assert "订阅已受理" in edits[-1], edits[-1]
         rows = await db.fetchall("SELECT tmdb_id,created_by FROM mw_subscriptions")
         assert [tuple(row) for row in rows] == [(44, "tg:7")]
+        receipt_edits = list(edits)
         await pick(7)
-        assert "过期或已处理" in edits[-1]
+        # 提交过的选择再点：只回「已处理过」，回执原样留着（main #323 起不再把它改成「已过期或已处理」）
+        assert answers[-1][1] == "已处理过，无需再点"
+        assert edits == receipt_edits
         assert len(await db.fetchall("SELECT job_id FROM mw_jobs")) == 1
 
 

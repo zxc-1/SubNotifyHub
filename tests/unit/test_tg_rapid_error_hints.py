@@ -48,6 +48,14 @@ def test_source_configuration_errors_point_to_python_source_config(code: str) ->
     assert not any("retry" in cb for cb in _buttons(keyboard))
 
 
+def test_missing_source_account_does_not_blame_temporary_directory() -> None:
+    text, keyboard = build_error_hint("NATIVE_ACCOUNT_UNAVAILABLE")
+    assert "来源配置" in text
+    assert "账号凭据" in text
+    assert "临时目录" not in text
+    assert any("config" in cb for cb in _buttons(keyboard))
+
+
 @pytest.mark.parametrize("code", ["TARGET_AUTH_MISSING", "TARGET_TRANSPORT_NOT_CONFIGURED"])
 def test_target_configuration_errors_point_to_115_cookie(code: str) -> None:
     text, keyboard = build_error_hint(code)

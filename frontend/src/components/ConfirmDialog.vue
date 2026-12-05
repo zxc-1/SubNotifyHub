@@ -4,11 +4,11 @@ import { useConfirm } from '@/composables/useConfirm'
 import Modal from './Modal.vue'
 import Button from './Button.vue'
 
-const { state, answer } = useConfirm()
+const { state, answer, dismiss } = useConfirm()
 </script>
 
 <template>
-  <Modal :open="state.open" :title="state.title ?? '请确认'" size="sm" elevated @close="answer(false)">
+  <Modal :open="state.open" :title="state.title ?? '请确认'" size="sm" elevated @close="dismiss()">
     <p class="confirm-message">{{ state.message }}</p>
     <template #footer>
       <Button variant="secondary" @click="answer(false)">

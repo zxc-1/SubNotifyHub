@@ -39,7 +39,7 @@ class TgBotApiPort(Protocol):
     async def send_message_ret(self, chat_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[int]: ...
     async def send_message_once(self, chat_id: int, text: Any, *, token: str, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[int]: ...
     async def send_photo_ret(self, chat_id: int, png_bytes: bytes, caption: str = "", reply_markup: Optional[Dict[str, Any]] = None) -> Optional[int]: ...
-    async def answer_callback(self, callback_query_id: str, text: Any) -> None: ...
+    async def answer_callback(self, callback_query_id: str, text: Any, show_alert: bool = False) -> None: ...
     async def edit_message(self, chat_id: int, message_id: int, text: Any) -> Optional[bool]: ...
     async def edit_message_kb(self, chat_id: int, message_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[bool]: ...
     async def edit_message_caption_kb(self, chat_id: int, message_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[bool]: ...
@@ -131,8 +131,17 @@ async def tg_send_photo_ret(chat_id: int, png_bytes: bytes, caption: str = "", r
     return await get_tg_bot_api().send_photo_ret(chat_id, png_bytes, caption=caption, reply_markup=reply_markup)
 
 
-async def tg_answer_callback(callback_query_id: str, text: Any) -> None:
-    await get_tg_bot_api().answer_callback(callback_query_id, text)
+async def tg_answer_callback(callback_query_id: str, text: Any, show_alert: bool = False) -> None:
+    """应答回调；show_alert=True 时弹窗（要用户点确定），否则是顶部一闪而过的提示。
+
+    第三个参数可以按位置传：SESSION_MANAGER.require_callback 就是按 (qid, text, show_alert) 调用的。
+    不弹窗时仍按两个参数调用端口实现。
+    """
+    api = get_tg_bot_api()
+    if show_alert:
+        await api.answer_callback(callback_query_id, text, show_alert=True)
+        return
+    await api.answer_callback(callback_query_id, text)
 
 
 async def tg_edit_message(chat_id: int, message_id: int, text: Any) -> Optional[bool]:

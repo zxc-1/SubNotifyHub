@@ -148,6 +148,7 @@ async def test_debug_rejects_session_after_admin_credentials_rotate(debug_env) -
 
 @pytest.mark.asyncio
 async def test_debug_config_redacts_account_payloads_and_complete_secret_values(debug_env) -> None:
+    # 整串遮挡，和配置页的账号密码一样回 "****"：不透露长度和首尾字符
     app, settings, session = debug_env
     settings.HDHIVE_ACCOUNTS = json.dumps([{"username": "test-account", "password": "prefix-test-password-suffix"}])
     settings.TG_BOT_TOKEN = "prefix-test-bot-token-suffix"
@@ -156,8 +157,8 @@ async def test_debug_config_redacts_account_payloads_and_complete_secret_values(
 
     assert response.status_code == 200
     values = response.json()["data"]["settings"]
-    assert values["HDHIVE_ACCOUNTS"] == "<redacted>"
-    assert values["TG_BOT_TOKEN"] == "<redacted>"
+    assert values["HDHIVE_ACCOUNTS"] == "****"
+    assert values["TG_BOT_TOKEN"] == "****"
     assert values["APP_NAME"] == "Debug regression app"
 
 
@@ -172,12 +173,12 @@ def test_debug_config_recursively_masks_nested_credentials() -> None:
 
     assert masked == {
         "name": "readable-service",
-        "connection": {"password": "<redacted>", "timeout": 30},
-        "providers": [{"access_token": "<redacted>", "enabled": True}],
+        "connection": {"password": "****", "timeout": 30},
+        "providers": [{"access_token": "****", "enabled": True}],
     }
     assert value["connection"]["password"] == "nested-test-password"
 
 
-@pytest.mark.parametrize(("value", "expected"), [(None, None), ("", ""), ("test-secret-fragments", "<redacted>")])
+@pytest.mark.parametrize(("value", "expected"), [(None, None), ("", ""), ("test-secret-fragments", "****")])
 def test_debug_config_does_not_reveal_secret_fragments(value: object, expected: object) -> None:
     assert debug_api._mask_value("API_KEY", value) == expected
