@@ -4,7 +4,7 @@
 
 ## 初始化与备份
 
-截至 2026-12-05，显式迁移序列到 **018**：017 是 115 生活事件监控，018 把 Emby 地址和 Key、网盘凭据收回各自的单一来源（见[单一真相源方案](../specs/2026-12-04-native-media-single-source-design.md)）。006 至 012 依次增加多云绑定、自动任务、订阅交付归属和清理预览、分享播放、Emby 服务器、账号默认目录以及重命名操作历史。升级后最初为 `NULL` 的订阅最近保存时间保留未知状态，直到实际交付回执确定时间。013 至 016 增加 STRM 任务组、可信 Emby Item 观察、海报/回收站维护任务及 Emby 代理实例。临时库验证 12→16 保留历史和凭据、外键完整，重复迁移无变化。归档清理默认保留文件。[迁移序列](../../../services/media_workflows/migrations.py) · [生命周期回归](../../../tests/integration/media_workflows/test_subscription_lifecycle.py)
+截至 2026-12-06，显式迁移序列到 **019**：017 是 115 生活事件监控，018 把 Emby 地址和 Key、网盘凭据收回各自的单一来源（见[单一真相源方案](../specs/2026-12-04-native-media-single-source-design.md)），019 给订阅加海报、背景图（TMDB 相对路径）和年份，每轮运行读到 TMDB 详情时写入，019 之前存的订阅用下面的回填命令补。006 至 012 依次增加多云绑定、自动任务、订阅交付归属和清理预览、分享播放、Emby 服务器、账号默认目录以及重命名操作历史。升级后最初为 `NULL` 的订阅最近保存时间保留未知状态，直到实际交付回执确定时间。013 至 016 增加 STRM 任务组、可信 Emby Item 观察、海报/回收站维护任务及 Emby 代理实例。临时库验证 12→16 保留历史和凭据、外键完整，重复迁移无变化。归档清理默认保留文件。[迁移序列](../../../services/media_workflows/migrations.py) · [生命周期回归](../../../tests/integration/media_workflows/test_subscription_lifecycle.py)
 
 本轮开发只操作临时库、模拟网盘和测试通知。可在仓库根目录运行下面的迁移及合同验收，pytest 为每个用例分配临时目录：
 
@@ -31,6 +31,12 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workf
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate check --db /data/media_workflows/runtime.db
 # 回滚镜像前（服务已停）：换回 apply 写的那一批
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate restore --db /data/media_workflows/runtime.db --backup /data/media_workflows/backups/<apply 输出的批次目录>
+```
+
+迁移到 019 以后，给还没有海报的订阅补 TMDB 的海报、背景图和年份。服务开着也能跑（只拿共享维护锁，`apply` / `restore` 期间会被拦下），和服务一样从环境变量或 `.env` 读 `TMDB_API_KEY`；默认只读一张图都没有的订阅，`--refresh` 全部重读。输出 JSON 汇总，TMDB 答不上来的订阅列在 `failed` 里、退出码 1，它们保持原样。订阅、TMDB 目录和推荐接口返回的 `poster_url` / `backdrop_url` 先暖进 poster_cache 给 `/poster_cache/` 地址，缓存不可用时给 TMDB 原图地址。[回填命令](../../../tools/media_workflows_artwork.py)
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_artwork backfill --db /data/media_workflows/runtime.db
 ```
 
 新库创建密钥环后执行检查。已有库使用原件，数据库加密记录所引用的密钥必须存在。备份数据库时另备份 DB 同目录的 `keyring.json`，保留 0400 或 0600 文件权限，按备份批次关联两份文件。恢复演练把密钥环放到隔离备份 DB 的同目录，在启动服务前检查 schema 与 keyring。保密存储密钥副本和旧 STRM 原件，报告仅记录校验结果及版本。[迁移 CLI](../../../tools/media_workflows_migrate.py) · [密钥环实现](../../../integrations/media_workflows/secret_vault.py)
