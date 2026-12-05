@@ -63,7 +63,7 @@ describe('自选来源', () => {
     confirm.mockResolvedValue(true)
   })
 
-  it('只显示脱敏后的链接；写类型和网盘、核验状态和原因、上次和下次核验、停用的标出来', async () => {
+  it('只显示脱敏后的链接；写类型和网盘、核验状态和原因、核验时间和结果多久过期、停用的标出来', async () => {
     const w = mountSources()
     await flushPromises()
     expect(api.sources).toHaveBeenCalledWith('sub_1', expect.any(AbortSignal))
@@ -72,7 +72,10 @@ describe('自选来源', () => {
     expect(first.find('[data-test="kind"]').text()).toBe('115 分享')
     expect(first.text()).toContain('有效')
     expect(first.text()).toContain('核验于')
-    expect(first.text()).toContain('下次核验')
+    // next_check_at 是这次结果的过期时间（有效 1 天、其他 5 分钟，search.py 的 _source_recheck），
+    // 后端不会到点自己再核验，所以不写「下次核验」
+    expect(first.find('[data-test="expires"]').text()).toBe('结果 20 小时后过期')
+    expect(first.text()).not.toContain('下次核验')
     const second = w.find('[data-source="src_2"]')
     expect(second.find('[data-test="kind"]').text()).toBe('磁力')
     expect(second.text()).toContain('失效')
@@ -83,6 +86,22 @@ describe('自选来源', () => {
     expect(w.find('[data-test="sources-note"]').text()).toContain(
       '算进「最多尝试」，不占「找到几个有效就停」的名额',
     )
+  })
+
+  it('结果过了期写「已过期」，不写「马上」；没核验过（停用、改过链接后清空）就不写', async () => {
+    api.sources.mockResolvedValue({
+      items: [
+        share,
+        makeManualSource({ source_id: 'src_3', checked_at: null, next_check_at: null }),
+      ],
+      revision: 3,
+      next_cursor: null,
+    })
+    const w = mountSources({ now: Date.parse('2026-12-05T09:00:00Z') })
+    await flushPromises()
+    expect(w.find('[data-source="src_1"] [data-test="expires"]').text()).toBe('结果已过期')
+    expect(w.find('[data-source="src_1"]').text()).not.toContain('马上')
+    expect(w.find('[data-source="src_3"] [data-test="expires"]').exists()).toBe(false)
   })
 
   it('添加：链接必填、提取码不回显；成功后清空并重读；已经有的提示一下', async () => {

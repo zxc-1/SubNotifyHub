@@ -238,9 +238,12 @@ function checkedText(source: ManualSourceView): string | null {
   const at = Date.parse(source.checked_at ?? '')
   return Number.isFinite(at) ? `核验于 ${ago(at, props.now)}` : null
 }
-function nextCheckText(source: ManualSourceView): string | null {
+// next_check_at 是这次核验结果的过期时间（有效 1 天、其他 5 分钟，search.py 的 _source_recheck）。
+// 后端不会到点自己再核验，只有点「重新核验」才会，所以写过期，不写「下次核验」。
+function expiresText(source: ManualSourceView): string | null {
   const at = Date.parse(source.next_check_at ?? '')
-  return Number.isFinite(at) ? `下次核验 ${until(at, props.now)}` : null
+  if (!Number.isFinite(at)) return null
+  return at <= props.now ? '结果已过期' : `结果 ${until(at, props.now)}过期`
 }
 const rowBusy = (source: ManualSourceView) =>
   busy.value !== null && busy.value.endsWith(`:${source.source_id}`)
@@ -329,10 +332,11 @@ const rowBusy = (source: ManualSourceView) =>
             >{{ checkedText(source) }}</span
           >
           <span
-            v-if="nextCheckText(source)"
+            v-if="expiresText(source)"
             class="ms-time"
+            data-test="expires"
             :title="formatDateTime(source.next_check_at)"
-            >{{ nextCheckText(source) }}</span
+            >{{ expiresText(source) }}</span
           >
         </div>
         <div v-if="!archived" class="ms-actions">
