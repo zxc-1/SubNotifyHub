@@ -272,6 +272,28 @@ describe('任务中心 store', () => {
     expect(store.delayed).toEqual([])
   })
 
+  it('刚建的任务直接进排队，不等 30 秒的时钟；后端时钟快几秒也不算延后', async () => {
+    serve({})
+    const store = useTasksStore()
+    await store.start()
+    // 调度台的时钟停在 12:00:00；10 秒后新建两个任务，其中一个来自时钟快 5 秒的后端
+    await vi.advanceTimersByTimeAsync(10_000)
+    const fresh = (id: string, at: string) =>
+      makeJob({ job_id: id, state: 'queued', created_at: at, updated_at: at, available_at: at })
+    net.job.mockImplementation(async (id: string) =>
+      id === 'new' ? fresh('new', '2026-12-04T12:00:10Z') : fresh('skewed', '2026-12-04T12:00:15Z'),
+    )
+    stream.emit([
+      { event_type: 'job.created', job_id: 'new', payload: { revision: 1, state: 'queued' } },
+      { event_type: 'job.created', job_id: 'skewed', payload: { revision: 1, state: 'queued' } },
+    ])
+    await vi.advanceTimersByTimeAsync(500)
+
+    expect(store.queued.map((j) => j.job_id).sort()).toEqual(['new', 'skewed'])
+    expect(store.delayed).toEqual([])
+    store.stop()
+  })
+
   it('启动时先订阅事件，再用列表里最小的 event_cursor 开始事件流', async () => {
     serve({ running: [makeJob()] }, { running: 42, failed: 40 })
     const store = useTasksStore()

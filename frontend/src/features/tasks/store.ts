@@ -132,7 +132,7 @@ export const useTasksStore = defineStore('tasks', () => {
       const lane = jobLane(job)
       if (lane === 'attention' && !expired(job, now)) attention.push(job)
       else if (lane === 'running') running.push(job)
-      else if (lane === 'queued' && ts(job.available_at) > now) delayed.push(job)
+      else if (lane === 'queued' && scheduledLater(job, now)) delayed.push(job)
       else if (lane === 'queued') queued.push(job)
     }
     return {
@@ -618,13 +618,23 @@ function ts(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? 0 : parsed
 }
 
-/** 已结束的失败、部分完成超过 72 小时就只留在历史里；时间读不出来时宁可留着 */
 /** 秒传按最后更新时间；去重扫描没有更新时间，按结束、开始、创建时间里有的那个 */
 function externalTime(task: TaskCenterRapidTask | TaskCenterDedupTask): number {
   if (task.engine === 'rapid') return ts(task.updated_at)
   return ts(task.completed_at ?? task.started_at ?? task.created_at)
 }
 
+/**
+ * 延后：后端把可执行时间排在最后一次更新之后（等待重试、临时错误后的下一次读取），而且还没到点。
+ * 刚建、刚重试的任务可执行时间等于更新时间，不算延后：调度台的时钟 30 秒才走一次，后端时钟也可能
+ * 比浏览器快几秒，只比「可执行时间晚于现在」会把它们放进延后，等时钟走过去才挪回排队。
+ */
+function scheduledLater(job: JobView, now: number): boolean {
+  const available = ts(job.available_at)
+  return available > now && available > ts(job.updated_at)
+}
+
+/** 已结束的失败、部分完成超过 72 小时就只留在历史里；时间读不出来时宁可留着 */
 function expired(job: JobView, now: number): boolean {
   if (!isTerminal(job.state)) return false
   const at = Date.parse(job.finished_at ?? job.updated_at)
