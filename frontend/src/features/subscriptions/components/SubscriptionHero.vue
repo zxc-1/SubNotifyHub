@@ -4,7 +4,6 @@
 // 最新一轮的任务状态；进度；下次和上次运行、存到哪、搜索来源（用到的和排除的、原因）、提醒。
 // 动作按钮由页面放进 actions 插槽。
 import { computed } from 'vue'
-import { codeTitle } from '@/api/media/errors'
 import Icon from '@/components/Icon.vue'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import type { SubscriptionView } from '@/types/media'
@@ -15,6 +14,7 @@ import {
   originBadge,
   posterHue,
   progressView,
+  reasonText,
   searchSourceLabel,
   subscriptionStatus,
   subscriptionTitle,
@@ -45,14 +45,14 @@ const excluded = computed(() =>
   (props.sub.excluded_sources ?? []).map((entry) => {
     const id = typeof entry.source_id === 'string' ? entry.source_id : '?'
     const reason = typeof entry.reason === 'string' ? entry.reason : ''
-    return `${searchSourceLabel(id)}：${(reason && codeTitle(reason)) || reason || '不可用'}`
+    return `${searchSourceLabel(id)}：${reasonText(reason) ?? '不可用'}`
   }),
 )
 const WARNINGS: Record<string, string> = {
   SEARCH_NOT_CONFIGURED: '没有可用的搜索来源，运行时不会自动搜索（自选链接照常用）',
 }
 const warnings = computed(() =>
-  (props.sub.warnings ?? []).map((code) => WARNINGS[code] ?? codeTitle(code) ?? code),
+  (props.sub.warnings ?? []).map((code) => WARNINGS[code] ?? reasonText(code) ?? code),
 )
 </script>
 

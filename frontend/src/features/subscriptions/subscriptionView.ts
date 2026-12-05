@@ -260,13 +260,52 @@ const VALIDATION: Record<string, Labeled> = {
 
 /**
  * 原因码里错误表没有的：自选来源核验（application/usecases/media_workflows/search.py）、
- * 批量运行的跳过原因（subscriptions.py 的 _apply_batch_item）
+ * 批量运行的跳过原因（subscriptions.py 的 _apply_batch_item）、
+ * 搜索来源的结果和排除原因（search/policy.py、各来源）、候选的决定原因（search/selector.py）
  */
 const REASONS: Record<string, string> = {
   SHARE_EMPTY: '分享里没有文件',
   MAGNET_BTIH_REQUIRED: '磁力链接缺少 btih',
   RESOURCE_LINK_UNSUPPORTED: '不支持这种链接',
   SUBSCRIPTION_NOT_ACTIVE: '订阅已不在启用状态',
+  // 搜索来源
+  SEARCH_AUTH_REQUIRED: '要先登录',
+  SEARCH_NOT_CONFIGURED: '没有配置',
+  TELEGRAM_CHANNELS_NOT_CONFIGURED: '还没选 TG 频道',
+  SESSION_IDENTITY_CHANGED: '登录的账号变了',
+  SEARCH_SDK_REQUIRED: '缺少运行组件',
+  SEARCH_PROTOCOL_UNVERIFIED: '接口还没核对过，先不用',
+  SEARCH_HIT_BUDGET_EXCEEDED: '结果太多，只取了一部分',
+  SEARCH_BUDGET_EXCEEDED: '到了时间上限，只搜了一部分',
+  CRAWLER_POOL_UNAVAILABLE: '采集库不可用',
+  SOURCE_DISABLED: '来源已关闭',
+  SOURCE_REMOVED: '来源已移除',
+  UPSTREAM_TIMEOUT: '上游超时',
+  SOURCE_REVISION_CHANGED: '核验期间链接被改过',
+  // 候选
+  MEDIA_IDENTITY_MISMATCH: '不是这部作品（TMDB ID 对不上）',
+  MEDIA_TITLE_MISMATCH: '片名对不上',
+  MEDIA_YEAR_MISMATCH: '年份对不上',
+  MEDIA_EPISODE_EVIDENCE_REQUIRED: '看不出是哪几集',
+  EPISODE_OUTSIDE_SELECTION: '不在选集范围',
+  FILE_CROSSES_EPISODE_SELECTION: '同一个文件里有选集范围外的集',
+  ALREADY_VERIFIED: '这几集已经有了',
+  QUALITY_EXCLUDED_KEYWORD: '命中排除项',
+  QUALITY_RESOLUTION_UNKNOWN: '看不出分辨率',
+  QUALITY_RESOLUTION_BELOW_MINIMUM: '分辨率低于下限',
+  RAPID_DISABLED_BY_POLICY: '要跨网盘秒传，订阅没开秒传',
+  SOURCE_PROVIDER_UNAVAILABLE: '这个网盘不在允许的来源里',
+  RESOURCE_KIND_FILTERED: '这类资源不在允许的范围',
+  RESOURCE_KIND_UNKNOWN: '认不出链接类型',
+  RESOURCE_ACCESS_REQUIRED: '要解锁或登录才能用',
+  MAGNET_EVIDENCE_MISSING: '磁力缺少 infohash',
+  FILE_EXTENSION_FILTERED: '扩展名不在允许的范围',
+  FILE_SIZE_UNKNOWN: '不知道文件大小（设了大小范围）',
+  FILE_SIZE_FILTERED: '大小不在范围内',
+  SHARE_VERIFICATION_UNAVAILABLE: '现在没法检查分享内容',
+  SHARE_VERIFICATION_INCOMPLETE: '分享内容没检查完',
+  SHARE_VERIFICATION_TIMEOUT: '检查分享内容超时',
+  SEARCH_VALIDATION_BUDGET_EXCEEDED: '验链次数用完了，没检查',
 }
 
 export function sourceValidation(
@@ -317,7 +356,8 @@ export function batchRunItemView(item: BatchRunItem): Labeled & { reason: string
   return { ...(view ?? { label: '处理中', tone: 'info' }), reason: reasonText(item.reason) }
 }
 
-function reasonText(code: string | null | undefined): string | null {
+/** 原因码的说法：先查上面的表，再查错误表，都没有就原样显示 */
+export function reasonText(code: string | null | undefined): string | null {
   if (!code) return null
   return REASONS[code] ?? codeTitle(code) ?? code
 }

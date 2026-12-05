@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // features/subscriptions/SubscriptionDetailPage.vue —— 订阅详情 /admin/subscriptions/:id（设计 6.2）
-// 顶部（SubscriptionHero）和动作；标签页：季集（电影是保存情况）、运行记录（点开用任务中心的详情抽屉，地址带 ?job=）。
+// 顶部（SubscriptionHero）和动作；标签页：季集（电影是保存情况）、运行记录（点开用任务中心的详情抽屉，地址带 ?job=）、
+// 自选来源、搜索预览（发起的搜索任务 ID 放在地址里 ?search=，刷新后还能看到这次的结果）。
 // 进页面时订阅事件；订阅类任务结束（store.changeTick 变了）就重读季集和运行记录。
 // 写操作：版本冲突时 store 已经重读，提示再点一次；结果未知时显示「用同一个请求再试」；429 按 Retry-After 倒计时。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -25,20 +26,28 @@ import type { CatalogSeasonSummary, ReceiptView, SubscriptionItemView } from '@/
 import { formatDateTime } from '@/utils/format'
 import { useSubscriptionsApi } from './api'
 import EpisodeMatrix from './components/EpisodeMatrix.vue'
+import ManualSources from './components/ManualSources.vue'
 import RunHistory from './components/RunHistory.vue'
+import SearchPreview from './components/SearchPreview.vue'
 import SubscriptionHero from './components/SubscriptionHero.vue'
 import { subKey, useSubscriptionsStore } from './store'
 import { cellState } from './subscriptionView'
 import './subscriptions.css'
 
-type Tab = 'items' | 'runs'
-type Action = 'run' | 'pause' | 'resume'
+type Tab = 'items' | 'runs' | 'sources' | 'search'
+type Action = 'run' | 'pause' | 'resume' | 'search'
 
 const ITEMS_PAGE = 200
 /** 季集记录最多读这么多（约 25 页），再多的剧也够 */
 const MAX_ITEMS = 5_000
 const CLOCK_TICK_MS = 30_000
-const ACTION_LABEL: Record<Action, string> = { run: '立即运行', pause: '暂停', resume: '恢复' }
+const ACTION_LABEL: Record<Action, string> = {
+  run: '立即运行',
+  pause: '暂停',
+  resume: '恢复',
+  search: '搜索预览',
+}
+const TABS: readonly Tab[] = ['runs', 'sources', 'search']
 
 const caps = useMediaCapabilities()
 const store = useSubscriptionsStore()
@@ -56,7 +65,10 @@ const loadError = ref<unknown>(null)
 const now = ref(Date.now())
 const archived = computed(() => sub.value?.lifecycle === 'archived')
 
-const tab = computed<Tab>(() => (route.query.tab === 'runs' ? 'runs' : 'items'))
+const tab = computed<Tab>(() => {
+  const value = route.query.tab
+  return TABS.find((t) => t === value) ?? 'items'
+})
 function setTab(next: Tab): void {
   const query = { ...route.query }
   if (next === 'items') delete query.tab
@@ -68,6 +80,11 @@ const selectedJob = computed(() => {
   const value = route.query.job
   return typeof value === 'string' && value ? value : null
 })
+const searchJob = computed(() => {
+  const value = route.query.search
+  return typeof value === 'string' && value ? value : null
+})
+
 function openJob(jobId: string): void {
   void router.replace({ query: { ...route.query, job: jobId } })
 }
@@ -190,7 +207,7 @@ watch(reloadKey, () => {
 // ---- 动作 ----
 const busy = ref<Action | null>(null)
 const pendingAction = computed<Action | null>(() => {
-  for (const action of ['run', 'pause', 'resume'] as const) {
+  for (const action of ['run', 'pause', 'resume', 'search'] as const) {
     if (store.intentFor(action, id.value)?.state === 'unknown') return action
   }
   return null
@@ -213,6 +230,9 @@ async function act(action: Action): Promise<void> {
     if (action === 'run') {
       const receipt: ReceiptView = await store.run(current)
       toastReceipt(toast, label, 'run', receipt, openJob)
+    } else if (action === 'search') {
+      const receipt = await store.search(current)
+      void router.replace({ query: { ...route.query, tab: 'search', search: receipt.job_id } })
     } else if (action === 'pause') {
       await store.pause(current)
       toast.success('已暂停：不再定时运行，进行中的一轮照常跑完')
@@ -293,6 +313,18 @@ onBeforeUnmount(() => {
               }}
             </button>
             <button
+              type="button"
+              class="m-btn m-btn-sm m-btn-glass"
+              data-action="search"
+              title="只搜不转存，也不解锁"
+              :disabled="readOnly || busy !== null || cooldown('search') > 0"
+              @click="act('search')"
+            >
+              <Icon name="search" :size="14" />{{
+                cooldown('search') > 0 ? `${cooldown('search')} 秒后再试` : '搜索预览'
+              }}
+            </button>
+            <button
               v-if="sub.lifecycle === 'active'"
               type="button"
               class="m-btn m-btn-sm m-btn-glass"
@@ -346,6 +378,26 @@ onBeforeUnmount(() => {
           >
             运行记录
           </button>
+          <button
+            type="button"
+            role="tab"
+            data-tab="sources"
+            :class="{ 'is-active': tab === 'sources' }"
+            :aria-selected="tab === 'sources'"
+            @click="setTab('sources')"
+          >
+            自选来源
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-tab="search"
+            :class="{ 'is-active': tab === 'search' }"
+            :aria-selected="tab === 'search'"
+            @click="setTab('search')"
+          >
+            搜索预览
+          </button>
         </nav>
 
         <section v-if="tab === 'items'" class="subs-panel" role="tabpanel">
@@ -378,8 +430,29 @@ onBeforeUnmount(() => {
             <span v-else>还没有记录：订阅跑过一轮以后才有。</span>
           </div>
         </section>
-        <section v-else class="subs-panel" role="tabpanel">
+        <section v-else-if="tab === 'runs'" class="subs-panel" role="tabpanel">
           <RunHistory :subscription-id="id" :reload-key="reloadKey" :now="now" @open="openJob" />
+        </section>
+        <section v-else-if="tab === 'sources'" class="subs-panel" role="tabpanel">
+          <ManualSources
+            :sub="sub"
+            :reload-key="reloadKey"
+            :read-only="readOnly"
+            :now="now"
+            @open-job="openJob"
+          />
+        </section>
+        <section v-else class="subs-panel" role="tabpanel">
+          <SearchPreview
+            :sub="sub"
+            :job-id="searchJob"
+            :reload-key="reloadKey"
+            :read-only="readOnly"
+            :starting="busy === 'search'"
+            :now="now"
+            @start="act('search')"
+            @open-job="openJob"
+          />
         </section>
       </template>
     </div>

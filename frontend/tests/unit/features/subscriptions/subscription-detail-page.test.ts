@@ -57,6 +57,7 @@ const subs = {
   run: vi.fn(),
   pause: vi.fn(),
   resume: vi.fn(),
+  search: vi.fn(),
   intentFor: vi.fn((action: string, id: string) => intents.get(`${action}:${id}`)),
   dismissIntent: vi.fn((action: string, id: string) => void intents.delete(`${action}:${id}`)),
 }
@@ -114,6 +115,18 @@ async function mountPage(url = '/admin/subscriptions/sub_1') {
           emits: ['open'],
           template:
             '<div data-test="runs">{{ subscriptionId }}:{{ reloadKey }}<button data-test="fake-open" @click="$emit(\'open\', \'job_9\')" /></div>',
+        },
+        ManualSources: {
+          props: ['sub', 'reloadKey', 'readOnly', 'now'],
+          emits: ['openJob'],
+          template:
+            '<div data-test="sources">{{ sub.subscription_id }}:{{ reloadKey }}:{{ readOnly }}<button data-test="fake-source-job" @click="$emit(\'openJob\', \'job_v\')" /></div>',
+        },
+        SearchPreview: {
+          props: ['sub', 'jobId', 'reloadKey', 'readOnly', 'starting', 'now'],
+          emits: ['start', 'openJob'],
+          template:
+            '<div data-test="search">{{ jobId }}:{{ starting }}<button data-test="fake-start" @click="$emit(\'start\')" /><button data-test="fake-search-job" @click="$emit(\'openJob\', jobId)" /></div>',
         },
       },
     },
@@ -251,6 +264,52 @@ describe('订阅详情页', () => {
     await flushPromises()
     expect(api.items).toHaveBeenCalled()
     expect(w.find('[data-test="runs"]').text()).toContain('sub_1:1')
+  })
+
+  it('自选来源标签：地址带 ?tab=sources；把订阅、只读和 reloadKey 交给它；它要看任务就打开任务详情', async () => {
+    const w = await mountPage()
+    await w.find('[data-tab="sources"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.tab).toBe('sources')
+    expect(w.find('[data-test="sources"]').text()).toBe('sub_1:0:false')
+    await w.find('[data-test="fake-source-job"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.job).toBe('job_v')
+  })
+
+  it('搜索预览：顶部动作和标签里的「开始」都发起搜索，转到搜索预览标签并把任务 ID 放进地址', async () => {
+    subs.search.mockResolvedValue({
+      job_id: 'job_s',
+      state: 'queued',
+      attempt_no: 1,
+      revision: 1,
+      created: true,
+    })
+    const w = await mountPage()
+    await w.find('[data-action="search"]').trigger('click')
+    await flushPromises()
+    expect(subs.search).toHaveBeenCalledWith(cache.sub_1)
+    expect(router.currentRoute.value.query).toMatchObject({ tab: 'search', search: 'job_s' })
+    expect(w.find('[data-test="search"]').text()).toBe('job_s:false')
+    let resolveSearch: (value: unknown) => void = () => {}
+    subs.search.mockImplementationOnce(() => new Promise((resolve) => (resolveSearch = resolve)))
+    await w.find('[data-test="fake-start"]').trigger('click')
+    await flushPromises()
+    // 发起中：标签里的按钮要知道
+    expect(w.find('[data-test="search"]').text()).toBe('job_s:true')
+    resolveSearch({ job_id: 'job_t', state: 'queued', attempt_no: 1, revision: 1, created: true })
+    await flushPromises()
+    expect(router.currentRoute.value.query.search).toBe('job_t')
+    expect(w.find('[data-test="search"]').text()).toBe('job_t:false')
+    await w.find('[data-test="fake-search-job"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.job).toBe('job_t')
+
+    subs.search.mockRejectedValueOnce(new ApiError('已被其他操作修改', 409, 'REVISION_CONFLICT'))
+    await w.find('[data-test="fake-start"]').trigger('click')
+    await flushPromises()
+    expect(toast.warn).toHaveBeenLastCalledWith('搜索预览：订阅刚被别处改过，已经刷新，请再点一次')
+    expect(router.currentRoute.value.query.search).toBe('job_t')
   })
 
   it('同一页换到另一个订阅：退订旧的、读新的季集', async () => {

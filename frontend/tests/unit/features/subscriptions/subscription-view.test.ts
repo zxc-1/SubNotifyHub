@@ -12,6 +12,7 @@ import {
   outcomeLabel,
   posterHue,
   progressView,
+  reasonText,
   searchSourceLabel,
   sourceValidation,
   subscriptionStatus,
@@ -193,6 +194,14 @@ describe('自选来源、搜索预览、批量运行', () => {
     expect(sourceValidation(makeManualSource({ validation_state: 'transient' })).tone).toBe(
       'warning',
     )
+  })
+
+  it('原因码先查订阅这边的表，再查错误表，都没有原样显示', () => {
+    expect(reasonText('SEARCH_AUTH_REQUIRED')).toBe('要先登录')
+    expect(reasonText('MEDIA_TITLE_MISMATCH')).toBe('片名对不上')
+    expect(reasonText('REVISION_CONFLICT')).toBe('已被其他操作修改')
+    expect(reasonText('SOMETHING_NEW')).toBe('SOMETHING_NEW')
+    expect(reasonText(null)).toBeNull()
   })
 
   it('候选的决定写中文；搜索来源按后端的 id 写中文名', () => {

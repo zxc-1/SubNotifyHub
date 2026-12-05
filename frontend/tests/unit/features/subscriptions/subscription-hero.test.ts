@@ -34,7 +34,7 @@ describe('订阅详情的顶部', () => {
     expect(w.find('[data-fact="target"]').text()).toContain('115 · 主号')
     expect(w.find('[data-fact="target"]').text()).toContain('2345')
     expect(w.find('[data-fact="sources"]').text()).toContain('TG 公开频道、盘搜')
-    expect(w.find('[data-fact="sources"]').text()).toContain('HDHive：')
+    expect(w.find('[data-fact="sources"]').text()).toContain('HDHive：要先登录')
     expect(w.find('[data-test="slot-action"]').exists()).toBe(true)
   })
 

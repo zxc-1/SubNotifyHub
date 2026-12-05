@@ -145,7 +145,8 @@ export function makeManualSource(overrides: Partial<ManualSourceView> = {}): Man
   return {
     source_id: 'src_1',
     enabled: true,
-    masked_ref: 'https://115cdn.com/s/sw3x••••',
+    // 后端 subscription_sources.py 的 _new_source：网盘（磁力写 magnet）+ 身份哈希后 8 位
+    masked_ref: 'pan115 …9f3c2a1b',
     provider_id: 'pan115',
     resource_kind: 'share',
     revision: 1,
@@ -208,7 +209,8 @@ export function makeCandidate(overrides: Partial<SearchCandidate> = {}): SearchC
       title: 'Breaking.Bad.S01.1080p.BluRay',
       year: 2008,
       episodes: [{ tmdb_id: 1396, media_type: 'tv', season: 1, episode: 1 }],
-      quality: { resolution: '1080p', source: 'BluRay' },
+      // candidate_view 只留 resolution / hdr / video_codec
+      quality: { resolution: '1080p', video_codec: 'hevc' },
     },
     provenance: [
       {
@@ -224,7 +226,14 @@ export function makeCandidate(overrides: Partial<SearchCandidate> = {}): SearchC
       allowed: true,
       policy_revision: 3,
       reason_codes: [],
-      rank_components: { resolution: 3, hdr: 0, codec: 1, size: 0.5 },
+      // evaluate_quality：resolution 是高度，其余是偏好名次或片源 / 音轨等级
+      rank_components: {
+        resolution: 1080,
+        hdr: null,
+        video_codec: 2,
+        release_source: 3,
+        audio_codec: null,
+      },
     },
     ...overrides,
   }

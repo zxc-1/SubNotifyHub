@@ -13,11 +13,18 @@ export interface DirectoriesQuery {
   include_files?: boolean
 }
 
+/** 账号和分享链接的网盘（services/netdisk_rapid/provider_registry.py 的 connection ID） */
 const PROVIDERS: Record<string, string> = {
   pan115: '115',
   quark: '夸克',
   uc: 'UC',
   cloud189: '天翼',
+  aliyun: '阿里云盘',
+  pan123: '123 云盘',
+  baidu: '百度网盘',
+  pikpak: 'PikPak',
+  thunder: '迅雷',
+  guangya: '光鸭',
 }
 
 /** 网盘的中文名；没见过的原样显示 */

@@ -39,6 +39,9 @@ describe('网盘账号和目录接口', () => {
   it('网盘写中文名，没见过的原样显示', () => {
     expect(providerLabel('pan115')).toBe('115')
     expect(providerLabel('cloud189')).toBe('天翼')
-    expect(providerLabel('baidu')).toBe('baidu')
+    // 自选链接、搜索候选里的分享也用这张表（provider_registry.py 的 connection ID）
+    expect(providerLabel('baidu')).toBe('百度网盘')
+    expect(providerLabel('pan123')).toBe('123 云盘')
+    expect(providerLabel('mega')).toBe('mega')
   })
 })
