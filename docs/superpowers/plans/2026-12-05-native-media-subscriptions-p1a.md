@@ -56,3 +56,17 @@
 | 任务 | 提交 | RED | GREEN |
 | --- | --- | --- | --- |
 | T0 | — | 基线全量 187 个文件 2142 通过 | — |
+| T1 | a1d11d58 | 类型和夹具，没有运行时行为，靠 vue-tsc 核对 | typecheck 通过 |
+| T2 | 7005fb99 | 导入失败 | 10 通过 |
+| T3 | d8e192b2 | 导入失败 | 12 通过 |
+| T4 | 0b436bbe | 导入失败 | 11 通过 |
+| T5 | 2e7e1a6f | 没先跑 RED（先写了实现），用变异补证：选了 S00 不带特别篇、最大集小于最小集不判错，2 条失败 | 6 通过 |
+| T6 | 5e70a63e | 导入失败（目录接口、选择器各一次） | 8 通过 |
+| T7 | e01abd6f | 导入失败；变异：保存时不滤掉关着的标签，1 条失败 | 8 通过 |
+
+## 偏离设计的地方
+
+- `SeasonEpisodePicker`、`QualityPolicy` 只有订阅用，放在 `features/subscriptions/components/`（设计写的是 `features/media/components/`）。共享的 `TriState`、`ByteSize`、`CronField`、`OrderedToggleList`、`CloudDirPicker` 和目录接口 `api/media/directories.ts` 仍在共享目录。
+- T6b（目录新建、改名、删除）挪到 T13 之后：订阅表单只需要选目录，目录动作要走预览、确认两步，单独做。
+- 质量优先顺序没列到的标签后端只给低分，所以界面上关着显示，保存只写打开的，不把它们补进顺序。
+- 合同里清理预览的模型名是 `Preview-Input` / `Preview-Output`（后端有两个叫 Preview 的模型，导出时靠后缀区分）。后端改名会让别名失效，typecheck 能查出来。
