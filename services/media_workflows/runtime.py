@@ -731,7 +731,11 @@ class MediaWorkflowsRuntime:
             "backend_ready": self.ready,
             "backend_reason": self.reason,
             "db": "ready",
-            "worker": {"active": sum(not t.done() for t in self.workers.values()), "last_tick_at": timestamp(self.last_worker_tick)},
+            "worker": {
+                "active": sum(not t.done() for t in self.workers.values()),
+                "capacity": self.runner.max_execution,
+                "last_tick_at": timestamp(self.last_worker_tick),
+            },
             "scheduler": {"active": self.scheduler_task is not None and not self.scheduler_task.done()},
             "emby_sync": {"active": self.emby_sync_task is not None and not self.emby_sync_task.done(), **self.emby_sync_status},
             "scheduler_last_tick_at": timestamp(self.scheduler_last_tick),

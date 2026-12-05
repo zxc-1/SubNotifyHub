@@ -158,13 +158,19 @@ class QueueHistoryEntry(BaseModel):
     error_code: str | None
 
 
+class WorkerHealth(BaseModel):
+    active: int = Field(ge=0, description="Live worker loops: one per execution slot plus one control loop, so capacity + 1 when all run")
+    capacity: int = Field(ge=1, description="Jobs that may execute at the same time (worker_concurrency)")
+    last_tick_at: str | None
+
+
 class HealthView(BaseModel):
     subscription_backend: str
     backend_instance_id: str | None
     backend_ready: bool
     backend_reason: str | None
     db: str
-    worker: dict[str, Any]
+    worker: WorkerHealth
     scheduler: dict[str, Any]
     emby_sync: dict[str, Any] = Field(default_factory=dict)
     queue_paused: bool

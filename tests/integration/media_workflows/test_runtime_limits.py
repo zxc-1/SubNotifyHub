@@ -58,8 +58,11 @@ async def test_config_patch_resizes_live_workers_playback_and_scheduler(tmp_path
                     break
                 await asyncio.sleep(0.02)
         assert health["scheduler"]["active"] and runtime.playback._rate == 100
+        # active 数的是 worker 循环（同时执行上限加一个控制位），同时执行的上限单独给
+        assert health["worker"]["capacity"] == 1
         await client.patch("/api/media/config", headers={"Idempotency-Key": "grow"}, json={"expected_revision": 2, "patch": {"worker_concurrency": 4}})
-        assert (await runtime.health())["worker"]["active"] == 5
+        grown = (await client.get("/api/media/health")).json()["data"]["worker"]
+        assert (grown["active"], grown["capacity"]) == (5, 4)
     assert runtime.scheduler_task is None
 
 

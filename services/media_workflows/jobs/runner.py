@@ -46,6 +46,11 @@ class JobRunner:
         self._stopped = False
         self._cleanup: set[asyncio.Task[None]] = set()
 
+    @property
+    def max_execution(self) -> int:
+        """Jobs this runner executes at the same time; control work has a slot of its own besides these."""
+        return self._max_execution
+
     def configure(self, *, max_execution: int, lease_ms: int, heartbeat_ms: int) -> None:
         if max_execution < 1 or not 0 < heartbeat_ms < lease_ms:
             raise ValueError("Invalid worker concurrency or heartbeat")

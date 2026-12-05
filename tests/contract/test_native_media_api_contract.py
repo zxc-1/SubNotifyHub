@@ -178,6 +178,15 @@ def test_job_contract_exposes_typed_postprocess_receipts_and_example():
     assert sample["state"] == "succeeded" and sample["postprocess"]["notify"][0]["state"] == "unknown"
 
 
+def test_health_contract_types_the_worker_with_its_execution_capacity():
+    from tools.export_media_workflows_contract import build_contract_app, default_examples, export_media_contract
+
+    schema, _ = export_media_contract(build_contract_app(), default_examples())
+    worker = _resolve(schema, schema["components"]["schemas"]["HealthView"]["properties"]["worker"]["$ref"])
+    assert set(worker["required"]) == {"active", "capacity", "last_tick_at"}
+    assert (worker["properties"]["capacity"]["type"], worker["properties"]["capacity"]["minimum"]) == ("integer", 1)
+
+
 def test_strm_task_contract_publishes_all_success_schemas_and_history_pagination():
     from tools.export_media_workflows_contract import build_contract_app, default_examples, export_media_contract
 
