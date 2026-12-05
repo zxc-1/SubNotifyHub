@@ -71,6 +71,26 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '去重监控', group: 'media' },
   },
 
+  // 原生媒体后端的任务中心；后端没有原生接口时页面自己说明不可用，顶栏也不出这个入口
+  {
+    path: '/admin/tasks',
+    name: 'tasks',
+    component: () => import('@/features/tasks/TaskCenterPage.vue'),
+    meta: { title: '任务中心', group: 'tasks' },
+  },
+  {
+    path: '/admin/tasks/deliveries',
+    name: 'tasks-deliveries',
+    component: () => import('@/features/tasks/DeliveriesPage.vue'),
+    meta: { title: '投递记录', group: 'tasks' },
+  },
+  {
+    path: '/admin/tasks/settings',
+    name: 'tasks-settings',
+    component: () => import('@/features/tasks/TaskSettingsPage.vue'),
+    meta: { title: '任务设置', group: 'tasks' },
+  },
+
   {
     path: '/admin/rapid',
     name: 'rapid-tasks',

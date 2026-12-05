@@ -10,6 +10,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import PromptDialog from '@/components/PromptDialog.vue'
 import CmdPalette from '@/components/CmdPalette.vue'
 import ImportDock from '@/features/crawler/components/ImportDock.vue'
+import PendingWritesBar from '@/features/media/components/PendingWritesBar.vue'
 import { useGlobalKeyboard } from '@/composables/useKeyboard'
 import { useCmdPalette } from '@/composables/useCmdPalette'
 import { useTheme } from '@/composables/useTheme'
@@ -105,6 +106,7 @@ cmd.registerGlobal([
     <GlobalBackground v-else :variant="bgVariant" />
     <div class="content">
       <TopBar />
+      <PendingWritesBar />
       <main id="page-home" class="page-content">
         <router-view v-slot="{ Component }">
           <Transition name="page" mode="out-in">

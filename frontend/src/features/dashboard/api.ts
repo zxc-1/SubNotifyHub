@@ -37,6 +37,8 @@ export interface ServiceState {
   latency_ms?: number
   error?: string
   mode?: string
+  /** 状态下面的第二行（小字），例如媒体后端的「定时 3 分钟前运行过」 */
+  note?: string
   [key: string]: unknown
 }
 

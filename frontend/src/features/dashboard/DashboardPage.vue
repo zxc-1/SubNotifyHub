@@ -14,6 +14,7 @@ import TrendBar from './charts/TrendBar.vue'
 import LibraryDonut from './charts/LibraryDonut.vue'
 
 import { useDashboardStore } from './store'
+import { useMediaBackendCard } from './mediaBackend'
 import { useAppStore } from '@/stores/app'
 import { useCountUp } from '@/composables/useCountUp'
 import type { ChartRange, ServiceState } from './api'
@@ -58,12 +59,20 @@ const pushItems = computed(() =>
 // 保留原固定状态；Forward / Rex 客户端连接须单独验证，不代表服务探测结果。
 const forwardState: ServiceState = { status: 'online', detail: '运行中' }
 
+// 原生媒体后端可用时多一张「媒体后端」卡（/api/media/health），点进任务中心；MediaHelp 卡照旧
+const {
+  visible: mediaBackendVisible,
+  state: mediaBackendState,
+  refresh: refreshMediaBackend,
+} = useMediaBackendCard()
+
 function setRange(range: ChartRange): void {
   store.setChartRange(range)
 }
 
 function refreshServicesAction(): void {
   void store.refreshServices({ refresh: true })
+  void refreshMediaBackend()
 }
 
 // `body.dashboard-home-frame { ... }` 在 base.css/responsive.css 控制首页全屏背景与海报墙
@@ -286,6 +295,15 @@ onBeforeUnmount(() => {
                   label="Forward / Rex 订阅桥"
                   :state="forwardState"
                 />
+                <RouterLink
+                  v-if="mediaBackendVisible"
+                  to="/admin/tasks"
+                  class="service-link"
+                  data-test="media-backend-card"
+                  title="打开任务中心"
+                >
+                  <ServiceCard service-key="media" label="媒体后端" :state="mediaBackendState" />
+                </RouterLink>
               </div>
               <p class="service-note">订阅桥客户端连接请分别在 Forward / Rex 中验证。</p>
             </div>
@@ -614,6 +632,16 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+}
+.service-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 12px;
+}
+.service-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .service-note {
   margin: 12px 0 0;

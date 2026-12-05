@@ -2,18 +2,24 @@
 // features/media/components/MediaShell.vue —— 媒体管理共享页头
 // 大号模块 tab 兼作页面标题（不再另起标题行，避免与 tab 重复）；热榜追加二级分段。
 // 主操作（actions）与统计行（stats）由各页通过插槽注入；统计与筛选计数二选一，每个数字只出现一次。
-import { computed, onMounted, ref } from 'vue'
+// 原生媒体后端可用时按路由分「媒体」「任务」两组标签（mediaNav.ts），不可用时和原来一样。
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import { useMediaActivity } from '../useMediaActivity'
+import { useMediaJobActivity } from '../useMediaJobActivity'
+import { hotlistPages, shellGroup, shellModules, taskCenterPages, type NavItem } from '../mediaNav'
 import '../media.css'
 
 interface Props {
   /** 页面自己掌握的实时状态（如秒传页的实时任务列表），优先于页头自取的计数快照 */
-  live?: { rapid?: boolean }
+  live?: { rapid?: boolean; tasks?: boolean }
 }
 const props = withDefaults(defineProps<Props>(), { live: () => ({}) })
 
 const activity = useMediaActivity()
+const jobActivity = useMediaJobActivity()
+const mediaCaps = useMediaCapabilities()
 const tabsRef = ref<HTMLElement | null>(null)
 
 // 窄屏下 tab 栏横向滚动，最右边的模块（秒传任务）默认在可见区外；只动 tab 栏自己的 scrollLeft，不碰页面滚动。
@@ -30,40 +36,55 @@ function revealCurrentTab(): void {
 
 onMounted(() => {
   void activity.refresh()
+  void mediaCaps.load()
   revealCurrentTab()
 })
 const rapidLive = computed(() => props.live.rapid ?? activity.rapid.value)
 
-interface NavItem {
-  to: string
-  label: string
-  match: (path: string) => boolean
-  live?: boolean
+const route = useRoute()
+const native = computed(() => mediaCaps.available)
+const group = computed(() => shellGroup(route.path))
+// 「任务中心」的进行中小圆点：任务中心页自己传 live.tasks；别的页（如秒传页）按 /health 的任务计数
+watch(
+  native,
+  (on) => {
+    if (on) void jobActivity.refresh()
+  },
+  { immediate: true },
+)
+
+function isLive(item: NavItem): boolean {
+  if (item.to === '/admin/rapid') return rapidLive.value
+  if (item.to === '/admin/tasks') return props.live.tasks ?? jobActivity.active.value
+  return false
 }
 
-const route = useRoute()
+const modules = computed(() =>
+  shellModules(native.value, group.value).map((item) => ({ ...item, live: isLive(item) })),
+)
+const tabsLabel = computed(() => {
+  if (!native.value) return '媒体管理'
+  return group.value === 'tasks' ? '任务' : '媒体'
+})
 
-const modules = computed<NavItem[]>(() => [
-  { to: '/admin/dedup', label: '重复清理', match: (p) => p === '/admin/dedup' },
-  { to: '/admin/dedup/monitor', label: '入库监控', match: (p) => p.startsWith('/admin/dedup/monitor') },
-  { to: '/admin/hotlist', label: '热榜订阅', match: (p) => p.startsWith('/admin/hotlist') },
-  { to: '/admin/rapid', label: '秒传任务', match: (p) => p.startsWith('/admin/rapid'), live: rapidLive.value },
-])
-
-const HOTLIST_PAGES: NavItem[] = [
-  { to: '/admin/hotlist', label: '我的订阅', match: (p) => p === '/admin/hotlist' },
-  { to: '/admin/hotlist/builtins', label: '发现榜单', match: (p) => p.startsWith('/admin/hotlist/builtins') },
-  { to: '/admin/hotlist/defaults', label: '新订阅默认规则', match: (p) => p.startsWith('/admin/hotlist/defaults') },
-]
-
-const inHotlist = computed(() => route.path.startsWith('/admin/hotlist'))
+// 二级分段：热榜三个子页；任务中心（只在原生可用时存在）的调度台 / 投递记录
+const subnav = computed(() => {
+  if (route.path.startsWith('/admin/hotlist'))
+    return {
+      pages: hotlistPages(native.value),
+      label: native.value ? '榜单子页面' : '热榜订阅子页面',
+    }
+  if (native.value && route.path.startsWith('/admin/tasks'))
+    return { pages: taskCenterPages(), label: '任务中心子页面' }
+  return null
+})
 const isCurrent = (item: NavItem) => item.match(route.path)
 </script>
 
 <template>
   <header class="media-head">
     <div class="media-head-row">
-      <nav ref="tabsRef" class="media-tabs-primary" aria-label="媒体管理">
+      <nav ref="tabsRef" class="media-tabs-primary" :aria-label="tabsLabel">
         <router-link
           v-for="m in modules"
           :key="m.to"
@@ -84,9 +105,9 @@ const isCurrent = (item: NavItem) => item.match(route.path)
       </div>
     </div>
 
-    <nav v-if="inHotlist" class="media-subnav m-seg" aria-label="热榜订阅子页面">
+    <nav v-if="subnav" class="media-subnav m-seg" :aria-label="subnav.label">
       <router-link
-        v-for="p in HOTLIST_PAGES"
+        v-for="p in subnav.pages"
         :key="p.to"
         :to="p.to"
         :class="{ 'is-active': isCurrent(p) }"

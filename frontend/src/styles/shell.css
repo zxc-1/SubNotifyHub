@@ -878,6 +878,22 @@ body.mobile-nav-open .topbar,
   box-shadow: var(--shadow-accent);
 }
 
+/* 「任务」上的进行中小圆点：和媒体页头标签的 .media-tab-live 同一个样子 */
+.nav-live {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  box-shadow: 0 0 10px var(--accent-2);
+}
+.nav a.active .nav-live {
+  background: var(--text-on-accent);
+  box-shadow: 0 0 8px var(--text-on-accent);
+}
+
 /* ============ 触屏 / coarse pointer 反馈 ============ */
 @media (hover: none) and (pointer: coarse) {
   .nav a {
