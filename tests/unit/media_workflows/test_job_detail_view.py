@@ -145,3 +145,31 @@ async def test_reasons_the_job_engine_records_and_the_retry_event_read_in_chines
         assert retried["payload"]["message"] == "已安排重新执行"
     finally:
         await store.close()
+
+
+async def test_steps_that_count_nothing_report_processed_as_null(tmp_path):
+    """没计数的步骤存的是 processed=0（列的默认值），详情、进度和事件都给 null；计过数的照常给数，0 也照给。"""
+    store = await _store(tmp_path)
+    try:
+        job_id = (await store.create(command("counts"))).job_id
+        claim = await store.claim("worker", 100, 1000)
+        await store.checkpoint(claim, "counted", {"processed": 3, "total": 10, "unit": "files"})
+        await store.checkpoint(claim, "counted", {"state": "confirmed"})
+        await store.checkpoint(claim, "empty", {"processed": 0, "unit": "files"})
+        await store.checkpoint(claim, "legacy_preview", {"state": "confirmed", "report_ref": "ref"})
+        view = await store.get(job_id)
+        assert {step["key"]: (step["processed"], step["total"]) for step in view["steps"]} == {
+            "counted": (3, 10),
+            "empty": (0, None),
+            "legacy_preview": (None, None),
+        }
+        assert (view["progress"]["phase"], view["progress"]["processed"]) == ("legacy_preview", None)
+        events = [event["payload"]["progress"] for event in await store.events.list(job_id=job_id) if event["step_key"]]
+        assert [(progress["phase"], progress["processed"]) for progress in events] == [
+            ("counted", 3),
+            ("counted", 3),
+            ("empty", 0),
+            ("legacy_preview", None),
+        ]
+    finally:
+        await store.close()

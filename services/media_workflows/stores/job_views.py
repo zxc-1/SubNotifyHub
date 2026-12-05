@@ -17,6 +17,7 @@ from services.media_workflows.stores.job_errors import public_error
 
 _OPEN_STEPS = frozenset({"pending", "running", "waiting"})
 _UNRESOLVED_RECEIPTS = frozenset({"dispatched", "unknown"})
+_COUNT_KEYS = ("processed", "total", "unit")
 
 
 def _history_view(row: Row) -> dict:
@@ -39,12 +40,22 @@ def folded_task_name(kind: str, input_json: str) -> str:
     return job_display(kind, input_json)["task_name"].casefold()
 
 
+def _shown_processed(processed: int, total: int | None, checkpoint: dict) -> int | None:
+    """A step that counts nothing still stores processed=0, the column default; it shows null instead.
+
+    Counted means a total, a positive count, or a latest checkpoint that names a count; a step that counted
+    zero and then checkpointed without count fields also shows null.
+    """
+    counted = total is not None or processed > 0 or any(key in checkpoint for key in _COUNT_KEYS)
+    return processed if counted else None
+
+
 def _step_progress(step: Row) -> dict:
     checkpoint = json.loads(step["checkpoint_json"])
     return {
         "phase": step["step_key"],
         "label": step_label(step["step_key"], checkpoint),
-        "processed": step["processed"],
+        "processed": _shown_processed(step["processed"], step["total"], checkpoint),
         "total": step["total"],
         "unit": _public_result(checkpoint.get("unit")),
     }
@@ -52,7 +63,8 @@ def _step_progress(step: Row) -> dict:
 
 def checkpoint_progress(step_key: str, payload: dict, processed: int, total: int | None) -> dict:
     """The progress the job.updated event of one checkpoint carries."""
-    return {"phase": step_key, "label": step_label(step_key, payload), "processed": processed, "total": total, "unit": payload.get("unit")}
+    shown = _shown_processed(processed, total, payload)
+    return {"phase": step_key, "label": step_label(step_key, payload), "processed": shown, "total": total, "unit": payload.get("unit")}
 
 
 async def job_progress_in(tx: SqlTransaction, job_ids: list[str]) -> dict[str, dict | None]:
@@ -94,6 +106,18 @@ def closed_step_state(step_state: str, job_state: str, receipt_states: list[str]
     return "confirmed" if job_state == "succeeded" else "failed"
 
 
+def _step_view(step: Row, job_state: str, receipt_states: list[str]) -> dict:
+    checkpoint = json.loads(step["checkpoint_json"])
+    return {
+        "key": step["step_key"],
+        "label": step_label(step["step_key"], checkpoint),
+        "state": closed_step_state(step["state"], job_state, receipt_states),
+        "processed": _shown_processed(step["processed"], step["total"], checkpoint),
+        "total": step["total"],
+        "error": {"code": step["error_code"]} if step["error_code"] else None,
+    }
+
+
 async def job_detail_in(tx: SqlTransaction, job_id: str, job_state: str) -> dict:
     """Steps, current progress and attempts shown on a job's detail view."""
     steps = await tx.fetchall("SELECT * FROM mw_job_steps WHERE job_id=? ORDER BY ordinal", (job_id,))
@@ -101,19 +125,7 @@ async def job_detail_in(tx: SqlTransaction, job_id: str, job_state: str) -> dict
     if job_state in TERMINAL_JOB_STATES:
         for row in await tx.fetchall("SELECT step_key,state FROM mw_operation_receipts WHERE job_id=?", (job_id,)):
             receipts.setdefault(row["step_key"], []).append(row["state"])
-    detail: dict = {
-        "steps": [
-            {
-                "key": step["step_key"],
-                "label": step_label(step["step_key"], json.loads(step["checkpoint_json"])),
-                "state": closed_step_state(step["state"], job_state, receipts.get(step["step_key"], [])),
-                "processed": step["processed"],
-                "total": step["total"],
-                "error": {"code": step["error_code"]} if step["error_code"] else None,
-            }
-            for step in steps
-        ]
-    }
+    detail: dict = {"steps": [_step_view(step, job_state, receipts.get(step["step_key"], [])) for step in steps]}
     current_step = max(steps, key=lambda step: (step["updated_at_ms"], step["ordinal"]), default=None)
     detail["progress"] = _step_progress(current_step) if current_step is not None else None
     attempts = await tx.fetchall("SELECT * FROM mw_job_attempts WHERE job_id=? ORDER BY attempt_no", (job_id,))
