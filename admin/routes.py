@@ -19,6 +19,7 @@ from .routes_crawler_api import router as crawler_api_router
 from .routes_crawler_import_api import router as crawler_import_api_router
 from .routes_crawler_live_api import router as crawler_live_api_router
 from .routes_crawler_preview_api import router as crawler_preview_api_router
+from .routes_crawler_tasks_api import router as crawler_tasks_api_router
 from .routes_dashboard_api import router as dashboard_api_router
 from .routes_deadletter import router as deadletter_router
 from .routes_dedup import router as dedup_router
@@ -53,6 +54,7 @@ router.include_router(dedup_api_router)
 router.include_router(config_router)
 router.include_router(crawler_router)
 router.include_router(crawler_api_router)
+router.include_router(crawler_tasks_api_router)
 router.include_router(crawler_import_api_router)
 router.include_router(crawler_live_api_router)
 router.include_router(crawler_preview_api_router)

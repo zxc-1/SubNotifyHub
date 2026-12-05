@@ -16,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from admin import routes_crawler_api as crawler_api
+from admin import routes_crawler_tasks_api as crawler_tasks_api
 from services.crawler.delivery_target import DeliveryTarget
 
 pytest_plugins = ("tests.integration.admin_crawler_api_fixtures",)
@@ -758,7 +759,7 @@ def test_tasks_upsert_update_omitting_keywords_does_not_clear_existing_value(cli
 
 
 def test_payload_to_plan_wrong_shape_keywords_normalizes_to_empty_list() -> None:
-    payload = crawler_api._payload_to_plan(
+    payload = crawler_tasks_api._payload_to_plan(
         {
             "name": "计划 A",
             "sources": ["sehuatang"],
@@ -772,7 +773,7 @@ def test_payload_to_plan_wrong_shape_keywords_normalizes_to_empty_list() -> None
 
 
 def test_payload_to_plan_wrong_shape_sources_normalizes_to_empty_list() -> None:
-    payload = crawler_api._payload_to_plan(
+    payload = crawler_tasks_api._payload_to_plan(
         {
             "name": "计划 A",
             "sources": "sht",
@@ -786,7 +787,7 @@ def test_payload_to_plan_wrong_shape_sources_normalizes_to_empty_list() -> None:
 
 
 def test_payload_to_plan_update_omits_keywords_when_field_absent() -> None:
-    payload = crawler_api._payload_to_plan(
+    payload = crawler_tasks_api._payload_to_plan(
         {
             "id": "p1",
             "name": "计划 B",
@@ -963,7 +964,7 @@ def test_tasks_upsert_preserves_page_limit_from_payload(client: TestClient, stub
 
 def test_payload_to_plan_clamps_page_limit_by_source_metadata() -> None:
     assert (
-        crawler_api._payload_to_plan(
+        crawler_tasks_api._payload_to_plan(
             {
                 "name": "计划 A",
                 "sources": ["sehuatang"],
@@ -975,7 +976,7 @@ def test_payload_to_plan_clamps_page_limit_by_source_metadata() -> None:
         == 200
     )
     assert (
-        crawler_api._payload_to_plan(
+        crawler_tasks_api._payload_to_plan(
             {
                 "name": "计划 B",
                 "sources": ["t66y"],
