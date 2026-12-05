@@ -268,6 +268,9 @@ class JobView(BaseModel):
     active_duration_ms: int
     wall_duration_ms: int
     timeout_seconds: int
+    cancel_requested_at: str | None = Field(
+        description="When cancellation was requested; a job waiting for review keeps it while it waits, and cancels once the review settles"
+    )
     result: dict[str, Any] | None
     error: dict[str, Any] | None
     actions: dict[str, bool]

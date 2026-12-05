@@ -665,3 +665,24 @@ async def test_maintenance_steps_and_progress_are_named_for_people(media_client)
     receipts = {row[0]: row[1] for row in await client.runtime.db.fetchall("SELECT step_key,binding_id FROM mw_operation_receipts WHERE job_id=?", (job_id,))}
     assert labels == {"maintenance_targets": "准备维护目标", **{key: "清空回收站：" + binding for key, binding in receipts.items()}}, labels
     assert job["progress"]["label"] == labels[job["progress"]["phase"]]
+
+
+async def test_cancel_requested_while_waiting_for_review_stays_visible_on_the_job(media_client):
+    """待人工确认的任务点了取消、核实又没结果时会退回 waiting_review，复核完才取消；
+    JobView 带着取消请求时间，界面才能写「已请求取消」。"""
+    client = media_client
+    await _binding(client)
+    adapter = FakeMaintenance()
+    adapter.unknown = True
+    client.runtime.maintenance.adapter = adapter
+    job_id = await _run(client, await _create(client))
+    assert await client.runtime.run_once(client.runtime.jobs.clock())
+    current = (await client.get("/api/media/jobs/" + job_id)).json()["data"]
+    assert (current["state"], current["cancel_requested_at"]) == ("waiting_review", None), current
+    cancel = await client.post("/api/media/jobs/" + job_id + "/cancel", headers={"Idempotency-Key": "cancel"}, json={"expected_revision": current["revision"]})
+    assert cancel.status_code == 202, cancel.text
+    assert await client.runtime.run_once(client.runtime.jobs.clock())
+    current = (await client.get("/api/media/jobs/" + job_id)).json()["data"]
+    assert current["state"] == "waiting_review" and current["cancel_requested_at"], current
+    listed = (await client.get("/api/media/jobs", params={"state": "waiting_review"})).json()["data"]["items"]
+    assert [job["cancel_requested_at"] for job in listed if job["job_id"] == job_id] == [current["cancel_requested_at"]]

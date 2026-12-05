@@ -164,6 +164,8 @@ def test_job_contract_exposes_typed_postprocess_receipts_and_example():
     schema, examples = export_media_contract(build_contract_app(), default_examples())
     job = schema["components"]["schemas"]["JobView"]
     assert "effects" in job["required"]
+    assert "cancel_requested_at" in job["required"]
+    assert {option.get("type") for option in job["properties"]["cancel_requested_at"]["anyOf"]} == {"string", "null"}
     effects = _resolve(schema, job["properties"]["effects"]["$ref"])
     assert set(effects["required"]) == {"verified_files", "committed_artifacts", "unknown_operations"}
     assert all(field["type"] == "integer" and field["minimum"] == 0 for field in effects["properties"].values())

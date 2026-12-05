@@ -1174,6 +1174,7 @@ class JobStore:
         result["wall_duration_ms"] = max(0, (row["finished_at_ms"] if row["finished_at_ms"] is not None else now) - row["created_at_ms"])
         result["timeout_seconds"] = attempt["timeout_seconds"]
         cancelled = row["cancel_requested_at_ms"] is not None
+        result["cancel_requested_at"] = timestamp(row["cancel_requested_at_ms"])
         can_cancel = state not in TERMINAL_JOB_STATES and (not cancelled or state == "waiting_review")
         if state == "cancelled" and effects["unknown_operations"]:
             can_cancel = await self._other_active_run(tx, row) is None

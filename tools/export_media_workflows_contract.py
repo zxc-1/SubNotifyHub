@@ -239,6 +239,7 @@ def _completed_strm_job(timestamp: str, trace: dict) -> dict:
         "active_duration_ms": 1000,
         "wall_duration_ms": 1000,
         "timeout_seconds": 600,
+        "cancel_requested_at": None,
         "result": {"changed": 1},
         "error": None,
         "effects": {"verified_files": 1, "committed_artifacts": 1, "unknown_operations": 0},
