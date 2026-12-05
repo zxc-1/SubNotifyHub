@@ -211,7 +211,7 @@ const CELL_LABELS: Record<CellState, string> = {
   saved: '已保存',
   strm_failed: 'STRM 没生成',
   unknown: '待核实',
-  waiting: '转存中',
+  waiting: '还没播出',
   missing: '缺失',
   excluded: '不在选集范围',
 }

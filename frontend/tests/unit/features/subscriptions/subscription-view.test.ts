@@ -159,12 +159,16 @@ describe('季集矩阵', () => {
     expect(inSelection({ mode: 'all', seasons: [], include_specials: false }, 4, 1)).toBe(true)
   })
 
-  it('格子状态：已有 STRM、已保存、STRM 失败、待核实、转存中、缺失、不在选集范围', () => {
+  it('格子状态：已有 STRM、已保存、STRM 失败、待核实、还没播出、缺失、不在选集范围', () => {
     expect(cellState(makeItem(), true).state).toBe('strm')
     expect(cellState(makeItem({ artifact_state: 'not_requested' }), true).state).toBe('saved')
     expect(cellState(makeItem({ artifact_state: 'failed' }), true).state).toBe('strm_failed')
     expect(cellState(makeItem({ acquisition_state: 'unknown' }), true).state).toBe('unknown')
-    expect(cellState(makeItem({ acquisition_state: 'waiting' }), true).state).toBe('waiting')
+    // waiting 是选了但还没播出（播出时间未知或在以后，services/media_workflows/subscriptions/inventory.py）
+    expect(cellState(makeItem({ acquisition_state: 'waiting' }), true)).toEqual({
+      state: 'waiting',
+      label: '还没播出',
+    })
     expect(cellState(makeItem({ acquisition_state: 'wanted' }), true).state).toBe('missing')
     expect(cellState(undefined, true).state).toBe('missing')
     expect(cellState(undefined, false)).toMatchObject({ state: 'excluded', label: '不在选集范围' })
