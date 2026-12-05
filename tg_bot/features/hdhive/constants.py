@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+# 12-05 起是 https://re0.me（HDHive 改名 RE0，hdhive.com 已停放）；和认链接的规则放在一处
+from tg_bot.common.url_patterns import HDHIVE_BASE_URL
+
 PAN_ICONS = {
     "115": "📦",
     "quark": "🟡",
@@ -26,7 +29,6 @@ PAN_NAMES = {
     "unknown": "其他网盘",
 }
 
-HDHIVE_BASE_URL = "https://hdhive.com"
 HDHIVE_GO_API_URL = f"{HDHIVE_BASE_URL}/go-api"
 
 # Pinned ids are best-effort defaults captured from recent HDHive deploys.

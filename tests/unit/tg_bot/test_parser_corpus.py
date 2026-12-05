@@ -64,9 +64,17 @@ CASES = [
     ),
     ParserCorpusCase(
         name="hdhive-plus-http-other",
+        text="https://re0.me/movie/abc-123 https://example.com/a",
+        expected_kind="url_sets",
+        expected_hdhive_urls=("https://re0.me/movie/abc-123",),
+        expected_http_other_urls=("https://example.com/a",),
+    ),
+    ParserCorpusCase(
+        # hdhive.com 已停放：旧链接照样认成 HDHive，但换成现在的域名，不当普通网页链接
+        name="hdhive-legacy-domain-rewritten",
         text="https://hdhive.com/movie/abc-123 https://example.com/a",
         expected_kind="url_sets",
-        expected_hdhive_urls=("https://hdhive.com/movie/abc-123",),
+        expected_hdhive_urls=("https://re0.me/movie/abc-123",),
         expected_http_other_urls=("https://example.com/a",),
     ),
     ParserCorpusCase(

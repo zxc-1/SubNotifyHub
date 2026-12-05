@@ -10,6 +10,7 @@ import httpx
 
 from core.log_helper import log_helper
 from core.logging import get_biz_logger
+from tg_bot.common.url_patterns import canonical_hdhive_url
 
 from .auth import HDHiveSignedAuthContext, get_signed_auth_context
 from .client import decrypt_data, encrypt_params, fetch_page, get_resource_url_v2, unlock_resource_v2
@@ -90,7 +91,7 @@ def _encrypt_with_fallback(params: dict, slug: str, pan_type: str) -> tuple[str,
                 route_status = None
                 try:
                     with _get_session_or_raise() as c:
-                        r = c.get(f"https://hdhive.com{referer_path}", headers={"Accept": "text/html"})
+                        r = c.get(f"{HDHIVE_BASE_URL}{referer_path}", headers={"Accept": "text/html"})
                         route_status = int(r.status_code)
                 except Exception:
                     route_status = None
@@ -514,6 +515,8 @@ def _settle_uncertain_unlock(*, slug: str, pan_type: str, uncertain: _UnlockMayb
 
 
 def fetch_main_page(url: str) -> Tuple[Optional[dict], dict]:
+    # 旧域名 hdhive.com 的链接换成现在的域名，安全验证按钮也指向这里
+    url = canonical_hdhive_url(url) or url
     biz.info("ℹ️ 请求 HDHive 页面：开始拉取页面 HTML 以提取资源信息。", 地址=url)
     resp = fetch_page(url)
     challenge_path = extract_security_challenge_path(resp.text)

@@ -1,4 +1,4 @@
-"""HDHive URL handler: detect hdhive.com links and show resource menu."""
+"""HDHive URL handler: detect HDHive links (re0.me, legacy hdhive.com) and show resource menu."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from types import ModuleType
 from core.logging import get_biz_logger
 from ports.tg_bot_api import tg_edit_message_kb, tg_send_message, tg_send_message_ret
 from tg_bot.common.session_manager import SESSION_MANAGER
-from tg_bot.common.url_patterns import is_hdhive_url
+from tg_bot.common.url_patterns import canonical_hdhive_url, is_hdhive_url
 
 from .auth import have_credentials
 from .constants import HDHIVE_SCOPE, HDHIVE_SESSION_TTL_SEC
@@ -159,6 +159,8 @@ async def handle_hdhive_link_result(
         await _send_hdhive_config_missing(chat_id, edit_message_id)
         return HDHiveHandleStatus.FAILURE
 
+    # 升级前存下的会话里可能还是旧域名 hdhive.com：重试和「打开 HDHive 完成验证」按钮都用现在的域名
+    url = canonical_hdhive_url(url) or url
     biz.info("ℹ️ 收到 HDHive 链接：开始请求页面并解析资源信息。无需操作。", 用户=user_id, 地址=url)
     mid = await _ensure_hdhive_progress_message(chat_id, edit_message_id)
     fetched = await _fetch_hdhive_page(service.fetch_main_page, url=url)

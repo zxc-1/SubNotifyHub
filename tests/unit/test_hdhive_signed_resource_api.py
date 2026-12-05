@@ -131,7 +131,7 @@ def test_signed_resource_get_uses_api_path_without_legacy_encrypted_query(monkey
     assert client.requests == [
         (
             "GET",
-            "https://hdhive.com/api/customer/resources/demo/url",
+            "https://re0.me/api/customer/resources/demo/url",
             {"headers": {"X-HDH-Sig": "request-signature"}},
         )
     ]
@@ -172,7 +172,7 @@ def test_signed_resource_unlock_signs_exact_json_body(monkeypatch) -> None:
     assert client.requests == [
         (
             "POST",
-            "https://hdhive.com/api/customer/resources/demo/unlock",
+            "https://re0.me/api/customer/resources/demo/unlock",
             {"content": b'{"data":"cipher-data"}', "headers": {"X-HDH-Sig": "request-signature"}},
         )
     ]

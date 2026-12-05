@@ -16,12 +16,14 @@ import json
 import time
 from contextlib import contextmanager
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
 
 import httpx
 
 from core.logging import get_biz_logger
+from tg_bot.common.url_patterns import canonical_hdhive_url
 
-from .auth import build_token_cookies, clear_token, get_token
+from .auth import build_token_cookies, clear_token, get_token, login_block_reason
 from .cipher_action import (
     get_decrypt_action_id,
     get_encrypt_action_id,
@@ -63,6 +65,9 @@ def _get_session_or_raise():
 
     c = _get_session()
     if not c:
+        blocked = login_block_reason()
+        if blocked:
+            raise RuntimeError(f"HDHive 无法建立会话：{blocked}。")
         raise RuntimeError(
             "HDHive 无法建立会话：未获取到 token（登录失败或站点动作ID已更新）。"
             "建议：确认 HDHIVE_ACCOUNTS 账号密码有效；如仍失败请在后台配置 HDHIVE_LOGIN_ACTION_ID_OVERRIDE，"
@@ -444,8 +449,16 @@ def get_resource_url_v2(*, slug: str, referer_path: str) -> dict:
 
 
 def fetch_page(url: str) -> httpx.Response:
-    """GET a HDHive page with auth, retry on 401/403."""
+    """GET a HDHive page with auth, retry on 401/403.
 
+    登录 Cookie 没有限定域名，带去哪个网站就发给哪个网站：只请求 HDHive 自己的地址，旧域名换成现在的。
+    """
+
+    target = canonical_hdhive_url(url)
+    if target is None:
+        # 只报域名：消息里的链接可能带着账号密码
+        raise ValueError(f"不是 HDHive 的地址（{urlsplit(str(url or '')).hostname or '无法解析'}），不带登录信息去请求")
+    url = target
     with _get_session_or_raise() as c:
         resp = c.get(url)
 
