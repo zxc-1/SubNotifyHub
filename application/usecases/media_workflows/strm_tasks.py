@@ -13,6 +13,7 @@ from domain.media_workflows.models import JobCommand
 from domain.media_workflows.states import TERMINAL_JOB_STATES
 from services.media_workflows.config import MediaConfig
 from services.media_workflows.jobs.registry import JobOutcome
+from services.media_workflows.stores.job_errors import recorded_error_code
 from services.media_workflows.stores.strm import StrmProfile
 from services.media_workflows.strm.task_models import StrmTaskDefinition
 
@@ -249,7 +250,7 @@ class StrmTasks:
         return JobOutcome(
             "partial_success" if failed and len(failed) < len(results) else "failed" if failed else "succeeded",
             result,
-            code=(failed[0]["error"] or {}).get("code", "STRM_MAPPING_FAILED") if failed else None,
+            code=(recorded_error_code(failed[0]) or "STRM_MAPPING_FAILED") if failed else None,
         )
 
     async def _cleanup_mappings(self, execution, results):

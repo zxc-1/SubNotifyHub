@@ -6,6 +6,7 @@ from domain.media_workflows.models import JobCommand
 from domain.media_workflows.states import TERMINAL_JOB_STATES
 from services.media_workflows.jobs.registry import JobOutcome
 from services.media_workflows.stores.analysis import AnalysisStore
+from services.media_workflows.stores.job_errors import recorded_error_code
 from services.media_workflows.subscriptions.checkpoints import subscription_step_key
 
 
@@ -138,6 +139,6 @@ class SubscriptionLibrary:
 
     def _dependency(self, job):
         if job["state"] in TERMINAL_JOB_STATES | {"waiting_review"}:
-            code = (job["error"] or {}).get("code") or "SCAN_INCOMPLETE"
+            code = recorded_error_code(job) or "SCAN_INCOMPLETE"
             return JobOutcome("waiting_review", {"dependency_job_ids": [job["job_id"]]}, code=code)
         return JobOutcome("waiting_external", {"dependency_job_ids": [job["job_id"]]}, self.jobs.clock() + 5000)

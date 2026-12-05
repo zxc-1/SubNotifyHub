@@ -14,6 +14,7 @@ _UNRECORDED_ERRORS = {
     "failed": ("JOB_FAILED", "任务失败，没有记录具体原因"),
     "partial_success": ("JOB_PARTIAL_SUCCESS", "任务部分完成，没有记录具体原因"),
 }
+_UNRECORDED_CODES = frozenset(code for code, _ in _UNRECORDED_ERRORS.values())
 
 
 def public_error(state: str, code: str | None, message: str | None) -> dict | None:
@@ -23,3 +24,13 @@ def public_error(state: str, code: str | None, message: str | None) -> dict | No
     if unrecorded := _UNRECORDED_ERRORS.get(state):
         return {"code": unrecorded[0], "message": unrecorded[1]}
     return None
+
+
+def recorded_error_code(job: dict) -> str | None:
+    """The error code a job view carries because the job recorded it; None when it only shows the no-reason placeholder.
+
+    A parent that takes its own code from a child's outcome reads this, so its own fallback still covers
+    children that recorded no reason.
+    """
+    code = (job.get("error") or {}).get("code")
+    return None if code in _UNRECORDED_CODES else code

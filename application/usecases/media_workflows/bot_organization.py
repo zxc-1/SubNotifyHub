@@ -16,6 +16,7 @@ from services.media_workflows.library.parser import VIDEO_EXTENSIONS, extension
 from services.media_workflows.library.recognition import recognition_hints
 from services.media_workflows.library.share_analysis import _credential
 from services.media_workflows.library.share_naming import share_targets
+from services.media_workflows.stores.job_errors import recorded_error_code
 
 KIND = "bot.organization"
 _INTERVAL = 1000
@@ -237,7 +238,7 @@ class BotOrganization:
         outcome = await self.jobs.get(receive, owner_key=LIBRARY_OWNER)
         if outcome["state"] not in TERMINAL_JOB_STATES:
             return self._wait(receive, self.jobs.clock())
-        return JobOutcome(outcome["state"], {**(outcome["result"] or {}), **result, "receive_job_id": receive}, code=(outcome["error"] or {}).get("code"))
+        return JobOutcome(outcome["state"], {**(outcome["result"] or {}), **result, "receive_job_id": receive}, code=recorded_error_code(outcome))
 
     async def control(self, execution: JobExecution) -> JobOutcome:
         async with self.db.transaction() as tx:

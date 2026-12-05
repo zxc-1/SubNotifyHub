@@ -39,6 +39,27 @@ async def test_failed_and_partial_jobs_without_a_code_still_report_a_reason(tmp_
         await store.close()
 
 
+async def test_parents_keep_their_own_fallback_code_for_children_that_recorded_no_reason(tmp_path):
+    """子任务失败却没记错误码时，父任务照旧用自己的兜底码（这里是订阅入库的 SCAN_INCOMPLETE）；
+    任务中心给这个子任务显示的占位码不能顶替它。子任务记了错误码的，父任务照旧沿用。"""
+    from application.usecases.media_workflows.subscription_library import SubscriptionLibrary
+
+    store = await _store(tmp_path)
+    try:
+        ids = await _finish_each(store, {"failed": "failed", "partial_success": "partial_success"})
+        recorded = (await store.create(command("recorded"))).job_id
+        claim = await store.claim("worker", 100, 1000)
+        await store.transition(claim, "failed", {}, expected_state="running", code="UPSTREAM_ERROR")
+        library = SubscriptionLibrary(store._db, store, None)
+        for key, job_id in ids.items():
+            view = await store.get(job_id)
+            assert view["error"]["code"] == {"failed": "JOB_FAILED", "partial_success": "JOB_PARTIAL_SUCCESS"}[key]
+            assert library._dependency(view).code == "SCAN_INCOMPLETE", key
+        assert library._dependency(await store.get(recorded)).code == "UPSTREAM_ERROR"
+    finally:
+        await store.close()
+
+
 async def test_finished_jobs_show_their_open_steps_closed_but_keep_stored_states(tmp_path):
     store = await _store(tmp_path)
     try:

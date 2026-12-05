@@ -21,6 +21,7 @@ from services.media_workflows.jobs.registry import JobExecution, JobOutcome
 from services.media_workflows.library.share_analysis import _credential
 from services.media_workflows.library.verification import directory_entries
 from services.media_workflows.stores.events import timestamp
+from services.media_workflows.stores.job_errors import recorded_error_code
 from services.media_workflows.stores.plans import COMPLETE_SHARE_MANIFEST_SQL, execution_key
 from services.media_workflows.stores.strm import StrmStore
 from services.media_workflows.strm.generator import Mapping, cloud_parents, resolve_mapping
@@ -257,7 +258,7 @@ class AutomationTasks:
         job = await self.jobs.get(job_id, owner_key=LIBRARY_OWNER)
         if job["state"] != "succeeded":
             if job["state"] in TERMINAL_JOB_STATES:
-                raise MediaWorkflowError((job["error"] or {}).get("code", "AUTOMATION_CHILD_FAILED"), "自动任务子步骤失败", details={"child_id": job_id})
+                raise MediaWorkflowError(recorded_error_code(job) or "AUTOMATION_CHILD_FAILED", "自动任务子步骤失败", details={"child_id": job_id})
             return None
         return job
 
@@ -347,7 +348,7 @@ class AutomationTasks:
             return stopped
         if received is None:
             return JobOutcome("succeeded", summary)
-        return JobOutcome(received["state"], summary, code=(received["error"] or {}).get("code"))
+        return JobOutcome(received["state"], summary, code=recorded_error_code(received))
 
     async def _previous_receives(self, execution, definition):
         """Receives that finished in earlier attempts, and the last one when it succeeded."""
@@ -467,12 +468,12 @@ class AutomationTasks:
             )
             job = await self.jobs.get(job_id)
             if job["state"] == "waiting_review":
-                return JobOutcome("partial_success", {**summary, "strm_job_id": job_id}, code=(job["error"] or {}).get("code", "STRM_MAPPING_PENDING"))
+                return JobOutcome("partial_success", {**summary, "strm_job_id": job_id}, code=recorded_error_code(job) or "STRM_MAPPING_PENDING")
             if job["state"] not in TERMINAL_JOB_STATES:
                 return self._waiting(job_id)
             summary["counts"]["strm_artifacts"] += (job["result"] or {}).get("committed_artifacts", 0)
             if job["state"] != "succeeded":
-                return JobOutcome("partial_success", {**summary, "strm_job_id": job_id}, code=(job["error"] or {}).get("code", "STRM_MAPPING_PENDING"))
+                return JobOutcome("partial_success", {**summary, "strm_job_id": job_id}, code=recorded_error_code(job) or "STRM_MAPPING_PENDING")
         return None
 
     async def _record_received(self, execution, plan, receive):
@@ -600,7 +601,7 @@ class AutomationTasks:
         if completed["state"] not in TERMINAL_JOB_STATES:
             return self._waiting(execute)
         await self._record_organized(execution, definition, plan, execute)
-        return JobOutcome(completed["state"], completed["result"], code=(completed["error"] or {}).get("code"))
+        return JobOutcome(completed["state"], completed["result"], code=recorded_error_code(completed))
 
     async def _organize(self, execution, definition):
         done = {}

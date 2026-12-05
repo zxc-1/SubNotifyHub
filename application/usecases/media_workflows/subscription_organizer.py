@@ -12,6 +12,7 @@ from domain.media_workflows.models import JobCommand
 from domain.media_workflows.states import TERMINAL_JOB_STATES
 from services.media_workflows.jobs.registry import JobExecution, JobOutcome
 from services.media_workflows.stores.analysis import AnalysisStore
+from services.media_workflows.stores.job_errors import recorded_error_code
 from services.media_workflows.stores.jobs import JobStore
 
 if TYPE_CHECKING:
@@ -51,7 +52,7 @@ class SubscriptionOrganizer:
         if result["state"] == "succeeded":
             return None
         if result["state"] in TERMINAL_JOB_STATES | {"waiting_review"}:
-            return self._review((result["error"] or {}).get("code") or "ANALYSIS_REVIEW_REQUIRED")
+            return self._review(recorded_error_code(result) or "ANALYSIS_REVIEW_REQUIRED")
         return self._wait(execute_id)
 
     async def _execute_built(self, execution: JobExecution, item: dict, ref: dict, step_key: str, build_id: str) -> JobOutcome:
@@ -59,7 +60,7 @@ class SubscriptionOrganizer:
         build = await self.jobs.get(build_id, owner_key=item["owner_key"])
         if build["state"] != "succeeded":
             if build["state"] in TERMINAL_JOB_STATES | {"waiting_review"}:
-                return self._review((build["error"] or {}).get("code") or "ANALYSIS_REVIEW_REQUIRED")
+                return self._review(recorded_error_code(build) or "ANALYSIS_REVIEW_REQUIRED")
             return self._wait(build_id)
         plan = await self.plans.get(build["result"]["plan_id"], owner_key=item["owner_key"])
         try:
