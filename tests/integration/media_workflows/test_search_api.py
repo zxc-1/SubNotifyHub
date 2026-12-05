@@ -420,6 +420,7 @@ async def test_empty_aliyun_share_is_reported_and_can_recover_through_subscripti
                 listing[""] = status, body
                 incomplete = await job("/search", f"preview-{reason}")
                 assert incomplete["state"] == "partial_success" and incomplete["result"]["selection_status"] == "partial"
+                assert incomplete["error"] == {"code": reason, "message": "1 个资源需要人工确认"}
                 assert decision(await candidates(incomplete)) == [("aliyun", "manual", "review", reason)]
                 rechecked = await job(revalidate, f"verify-{reason}")
                 assert rechecked["state"] == "partial_success" and rechecked["error"]["code"] == reason

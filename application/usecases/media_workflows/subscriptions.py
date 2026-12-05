@@ -1126,7 +1126,9 @@ class SubscriptionUsecase:
             (batch,),
         )
         results = {row["state"]: row["n"] for row in counts if row["state"]}
-        return JobOutcome("partial_success" if results.get("failed") else "succeeded", result={"counts": results})
+        if not results.get("failed"):
+            return JobOutcome("succeeded", result={"counts": results})
+        return JobOutcome("partial_success", result={"counts": results}, code="SUBSCRIPTION_BATCH_PARTIAL", message=_batch_summary(results))
 
     async def _apply_batch_item(self, execution: JobExecution, leaf: dict) -> None:
         owner, subscription_id = execution.job["owner_key"], leaf["subscription_id"]
@@ -1165,6 +1167,13 @@ class SubscriptionUsecase:
                     result.update(status="created" if receipt.created else "reused", child_job_id=receipt.job_id, reason=None)
             state = "failed" if result["status"] == "failed" else "confirmed"
             await self.jobs.checkpoint_in(tx, execution.claim, leaf["step_key"], {"state": state, **result})
+
+
+def _batch_summary(counts: dict) -> str:
+    """任务中心「需要处理」卡片上批量运行的原因：几个开始运行、几个没能开始、几个跳过（每个订阅的原因在批量明细里）。"""
+    started = counts.get("created", 0) + counts.get("reused", 0)
+    summary = f"共 {sum(counts.values())} 个订阅：{started} 个开始运行，{counts.get('failed', 0)} 个没能开始"
+    return summary + (f"，{counts['skipped']} 个跳过" if counts.get("skipped") else "")
 
 
 def _legacy_schedule_review(item: dict, patch: dict, data: dict) -> object:

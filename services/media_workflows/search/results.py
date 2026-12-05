@@ -107,6 +107,20 @@ def freeze_result(
     return output
 
 
+def partial_search_reason(result: SearchResult, frozen: dict, candidates) -> tuple[str, str]:
+    """The code and reason a partially successful search job records: an unfinished source first, then resources
+    left for review, then truncation alone. Skipped sources (disabled, not configured for this media) do not count.
+    """
+    active = [source for source in result.outcomes if source.status != "skipped"]
+    if unfinished := [source for source in active if source.error_code]:
+        return unfinished[0].error_code, f"{len(active)} 个来源里有 {len(unfinished)} 个没有完整返回结果"
+    if pending := [row for row in candidates if row.decision in {"review", "unavailable"}]:
+        return pending[0].reason_code or "SEARCH_INCOMPLETE", f"{len(pending)} 个资源需要人工确认"
+    if result.truncated:
+        return "SEARCH_HIT_BUDGET_EXCEEDED", "搜到的资源超过上限，只看了前面一部分"
+    return "SEARCH_CANDIDATES_TRUNCATED", f"候选资源太多，只保留了前 {frozen['counts']['candidates']} 个"
+
+
 def _cursor(job_id: str, revision: int, decision: str | None, resource_kind: str | None, offset: int) -> str:
     scope = _encoded([job_id, revision, decision, resource_kind, offset])
     return f"{offset}.{sha256(scope).hexdigest()}"

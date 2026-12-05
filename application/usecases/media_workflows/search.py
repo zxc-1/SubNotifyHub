@@ -23,7 +23,7 @@ from services.media_workflows.search.checkpoints import SearchCheckpoints
 from services.media_workflows.search.coordinator import SearchCoordinator, merge_hit
 from services.media_workflows.search.normalizer import ResourceNormalizer
 from services.media_workflows.search.policy import SOURCE_IDS, effective_providers, filter_reason, plan_sources
-from services.media_workflows.search.results import freeze_result, page_candidates
+from services.media_workflows.search.results import freeze_result, page_candidates, partial_search_reason
 from services.media_workflows.search.selector import CandidateDecision, CandidatePolicy, rank_decisions, select_candidates, select_magnets
 from services.media_workflows.search.site_links import PUBLIC_SEARCH_PAGES, public_search_url
 from services.media_workflows.search.telegram_private import TelegramPrivateSource
@@ -584,8 +584,10 @@ class SearchUsecase:
         if result.status in {"failed", "not_configured", "unsupported"}:
             code = next((source.error_code for source in result.outcomes if source.status != "skipped" and source.error_code), "SEARCH_NOT_CONFIGURED")
             return JobOutcome("failed", result=frozen, code=code)
-        state = "partial_success" if frozen["truncated"] or result.status == "partial" or selection_status != "complete" else "succeeded"
-        return JobOutcome(state, result=frozen)
+        if frozen["truncated"] or result.status == "partial" or selection_status != "complete":
+            code, message = partial_search_reason(result, frozen, candidates)
+            return JobOutcome("partial_success", result=frozen, code=code, message=message)
+        return JobOutcome("succeeded", result=frozen)
 
     async def _check_restored_identity(self, outcome, config, raw):
         if outcome.status not in {"success", "partial"}:

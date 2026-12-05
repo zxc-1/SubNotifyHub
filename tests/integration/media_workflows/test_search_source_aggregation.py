@@ -317,6 +317,11 @@ async def test_preview_searches_later_sources_after_wrong_media_fills_hit_budget
             ("tg_private", "-10001"),
         ], result
         assert (result["job_state"], result["search_status"], result["truncated"]) == ("partial_success", "partial", True)
+        # 部分完成要说清是哪个来源没搜完，不能只给占位码 JOB_PARTIAL_SUCCESS
+        assert (await client.get(f"/api/media/jobs/{job_id}")).json()["data"]["error"] == {
+            "code": "PANSOU_HTTP_ERROR",
+            "message": "5 个来源里有 1 个没有完整返回结果",
+        }
         assert result["effective_sources"] == order[:-1]
         assert [(row["source_id"], row["status"], row["hits_count"], row["requests"], row["pages"]) for row in result["source_outcomes"]] == [
             ("tg_public", "success", 1, 2, 2),

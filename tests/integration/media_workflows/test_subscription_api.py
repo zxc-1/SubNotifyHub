@@ -235,7 +235,10 @@ async def test_batch_freezes_active_rows_and_preserves_per_item_outcomes(strm_db
     assert outcomes[owned[3]["subscription_id"]]["reason"] == "TARGET_SPACE_LOW"
     assert {newest["subscription_id"], owned[4]["subscription_id"]}.isdisjoint(outcomes)
     assert (await commands.batch_run(actor, "batch-key")).job_id == batch.job_id
-    assert (await commands.jobs.get(batch.job_id))["state"] == "partial_success"
+    finished = await commands.jobs.get(batch.job_id)
+    assert finished["state"] == "partial_success"
+    # 部分完成要有自己的错误码和原因，不能只给占位码 JOB_PARTIAL_SUCCESS
+    assert finished["error"] == {"code": "SUBSCRIPTION_BATCH_PARTIAL", "message": "共 3 个订阅：1 个开始运行，1 个没能开始，1 个跳过"}
 
 
 @pytest.mark.asyncio
