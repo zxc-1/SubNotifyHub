@@ -77,12 +77,14 @@ const { writeKey } = await import('@/features/tasks/writeKeys')
 const { ApiError } = await import('@/api/errors')
 const { cooldownLeft, _resetCooldownsForTest } = await import('@/api/media/cooldown')
 
-// 看板一共四个请求：「进行中」「需要处理」各用逗号分隔的多个状态合成一次（B6），排队、延后各一次
+// 看板一共五个请求：「进行中」「需要处理」各用逗号分隔的多个状态合成一次（B6），排队、延后各一次；
+// 再按状态读一次排队中和等待重试的：view=queue 只给此刻能领取的，暂停领取时是空的
 const BOARD_QUERIES = [
   'cancel_requested,reconciling,running,waiting_external',
   'delayed',
   'failed,partial_success,waiting_review',
   'queue',
+  'queued,waiting_retry',
 ]
 
 function page(items: JobView[], extra: Record<string, unknown> = {}) {
@@ -270,6 +272,27 @@ describe('任务中心 store', () => {
     // soon 的优先级是默认的 50，排在 high（90）和 low（10）之间
     expect(store.queued.map((j) => j.job_id)).toEqual(['high', 'soon', 'low'])
     expect(store.delayed).toEqual([])
+  })
+
+  it('暂停领取时排队的任务照样列出来：view=queue 只给此刻能领取的，暂停时是空的', async () => {
+    serve({
+      queue: [],
+      queued: [
+        makeJob({ job_id: 'old', state: 'queued', created_at: '2026-12-04T10:00:00Z' }),
+        makeJob({ job_id: 'urgent', state: 'queued', priority: 90 }),
+      ],
+      waiting_retry: [
+        makeJob({ job_id: 'later', state: 'waiting_retry', available_at: '2026-12-04T13:00:00Z' }),
+      ],
+    })
+    system.health.mockResolvedValue(makeHealth({ queue_paused: true }))
+    const store = useTasksStore()
+    await store.loadBoard()
+
+    const byState = net.jobs.mock.calls.find(([q]) => q.state?.includes('queued'))?.[0]
+    expect(byState).toMatchObject({ view: 'created', limit: 50 })
+    expect(store.queued.map((j) => j.job_id)).toEqual(['urgent', 'old'])
+    expect(store.delayed.map((j) => j.job_id)).toEqual(['later'])
   })
 
   it('刚建的任务直接进排队，不等 30 秒的时钟；后端时钟快几秒也不算延后', async () => {

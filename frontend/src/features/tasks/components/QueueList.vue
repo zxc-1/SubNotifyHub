@@ -11,7 +11,14 @@ import { formatDateTime } from '@/utils/format'
 import { priorityOptions, until } from '../taskView'
 import { writeKey } from '../writeKeys'
 
-defineProps<{ queued: JobView[]; delayed: JobView[]; busy?: ReadonlySet<string>; now: number }>()
+defineProps<{
+  queued: JobView[]
+  delayed: JobView[]
+  busy?: ReadonlySet<string>
+  now: number
+  /** 暂停领取：排着的任务不会开始，在列表上面写明 */
+  paused?: boolean
+}>()
 const emit = defineEmits<{ open: [job: JobView]; priority: [job: JobView, priority: number] }>()
 
 // 改优先级被限流（429）时按 Retry-After 倒计时，到点前选择框锁住
@@ -25,6 +32,9 @@ function onPriority(job: JobView, event: Event): void {
 
 <template>
   <div class="tc-queue">
+    <p v-if="paused && queued.length > 0" class="tc-paused" role="status" data-test="queue-paused">
+      已暂停领取：下面的任务要恢复领取后才会开始
+    </p>
     <ol v-if="queued.length > 0" class="tc-queue-list m-card">
       <li v-for="(job, i) in queued" :key="job.job_id" class="tc-queue-row" data-queue-row>
         <span class="tc-pos m-num">{{ i + 1 }}</span>
@@ -134,6 +144,11 @@ function onPriority(job: JobView, event: Event): void {
 .tc-priority {
   flex: 0 0 auto;
   width: auto;
+}
+.tc-paused {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  color: var(--state-warning);
 }
 .tc-empty {
   margin: 0;

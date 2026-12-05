@@ -351,6 +351,7 @@ async function onCleanup(): Promise<void> {
               :delayed="store.delayed"
               :busy="busy"
               :now="store.now"
+              :paused="store.health?.queue_paused === true"
               @open="open"
               @priority="onPriority"
             />

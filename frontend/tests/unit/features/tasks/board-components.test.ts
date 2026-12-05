@@ -201,6 +201,18 @@ describe('QueueList', () => {
     expect(rowB.find('[data-test="priority-cooldown"]').exists()).toBe(false)
   })
 
+  it('暂停领取时在排队上面写明：恢复领取后才会开始；没有排队的就不写', () => {
+    const a = makeJob({ job_id: 'a', state: 'queued' })
+    const paused = mount(QueueList, { props: { queued: [a], delayed: [], now: NOW, paused: true } })
+    expect(paused.find('[data-test="queue-paused"]').text()).toBe(
+      '已暂停领取：下面的任务要恢复领取后才会开始',
+    )
+    const empty = mount(QueueList, { props: { queued: [], delayed: [], now: NOW, paused: true } })
+    expect(empty.find('[data-test="queue-paused"]').exists()).toBe(false)
+    const running = mount(QueueList, { props: { queued: [a], delayed: [], now: NOW } })
+    expect(running.find('[data-test="queue-paused"]').exists()).toBe(false)
+  })
+
   it('位置按显示顺序标；queue_position 只是读列表那一刻的值，改完优先级会和别的任务重号', () => {
     // 真实后端上把第 2 个调成最高：它的详情已经是 1，另一个还停在上次读到的 1
     const raised = makeJob({ job_id: 'raised', state: 'queued', priority: 100, queue_position: 1 })

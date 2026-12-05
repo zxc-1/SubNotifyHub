@@ -148,6 +148,19 @@ describe('任务中心页面', () => {
     expect(w.find('[data-test="stream-degraded"]').exists()).toBe(true)
   })
 
+  it('暂停领取时排队区写明要恢复领取后才会开始', async () => {
+    tasksState.health = makeHealth({ queue_paused: true })
+    tasksState.queued = [makeJob({ job_id: 'q', state: 'queued' })]
+    try {
+      const w = await mountPage()
+      const queue = w.find('[data-section="queue"]')
+      expect(queue.find('[data-test="queue-paused"]').exists()).toBe(true)
+      expect(queue.findAll('[data-queue-row]')).toHaveLength(1)
+    } finally {
+      tasksState.queued = []
+    }
+  })
+
   it('需要处理的「重试」直接提交；提示说重新排队，带「查看任务」打开详情', async () => {
     const job = makeJob({ job_id: 'f', state: 'failed', actions: { retry: true } })
     board.attention = [job]
