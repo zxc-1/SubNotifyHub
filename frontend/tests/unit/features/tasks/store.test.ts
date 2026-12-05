@@ -404,6 +404,76 @@ describe('任务中心 store', () => {
     expect(store.finishedTick).toBe(1)
   })
 
+  it('自己取消排队中的任务：回执先记下版本，同一版本的结束事件被挡掉，也要刷新调度信息和历史表', async () => {
+    const job = makeJob({ job_id: 'q', state: 'queued', revision: 3 })
+    serve({ queue: [job] })
+    net.send.mockResolvedValue({
+      job_id: 'q',
+      state: 'cancelled',
+      attempt_no: 1,
+      revision: 4,
+      created: false,
+    })
+    net.job.mockResolvedValue(makeJob({ job_id: 'q', state: 'cancelled', revision: 4 }))
+    const store = useTasksStore()
+    await store.start()
+    expect(system.health).toHaveBeenCalledTimes(1)
+
+    await store.cancel(job)
+    stream.emit([
+      { event_type: 'job.finished', job_id: 'q', payload: { revision: 4, state: 'cancelled' } },
+    ])
+    await vi.advanceTimersByTimeAsync(3000)
+
+    expect(store.findJob('q')).toBeUndefined()
+    expect(store.finishedTick).toBe(1)
+    expect(system.health).toHaveBeenCalledTimes(2)
+    store.stop()
+  })
+
+  it('补读的详情比结束事件先到：事件被挡掉，历史表照样刷新', async () => {
+    serve({ running: [makeJob({ job_id: 'j', revision: 3 })] })
+    const store = useTasksStore()
+    await store.start()
+    net.job.mockResolvedValue(makeJob({ job_id: 'j', revision: 5, state: 'succeeded' }))
+    stream.emit([
+      { event_type: 'job.updated', job_id: 'j', payload: { revision: 4, state: 'reconciling' } },
+    ])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(store.findJob('j')).toBeUndefined()
+
+    stream.emit([
+      { event_type: 'job.finished', job_id: 'j', payload: { revision: 5, state: 'succeeded' } },
+    ])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(store.finishedTick).toBe(1)
+    store.stop()
+  })
+
+  it('重试不在调度台上的任务（从历史里打开的）：成功后也刷新调度信息', async () => {
+    serve({})
+    const store = useTasksStore()
+    await store.start()
+    const failed = makeJob({ job_id: 'old', state: 'failed', revision: 2 })
+    net.send.mockResolvedValue({
+      job_id: 'old',
+      state: 'queued',
+      attempt_no: 2,
+      revision: 3,
+      created: false,
+    })
+    net.job.mockResolvedValue(makeJob({ job_id: 'old', state: 'queued', revision: 3 }))
+
+    await store.retry(failed)
+    stream.emit([
+      { event_type: 'job.updated', job_id: 'old', payload: { revision: 3, state: 'queued' } },
+    ])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(store.queued.map((j) => j.job_id)).toEqual(['old'])
+    expect(system.health).toHaveBeenCalledTimes(2)
+    store.stop()
+  })
+
   it('迟到的旧列表不会冲掉事件带来的新版本，也不会把已结束的任务拉回来', async () => {
     serve({
       running: [makeJob({ job_id: 'j', revision: 3 }), makeJob({ job_id: 'k', revision: 3 })],

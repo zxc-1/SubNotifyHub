@@ -164,9 +164,23 @@ export const useTasksStore = defineStore('tasks', () => {
 
   /** 放进调度台；完成和已取消的任务不留（历史表另外分页读） */
   function place(job: JobView): void {
+    const before = jobs.value[job.job_id]
     if (jobLane(job) === 'done') delete jobs.value[job.job_id]
     else jobs.value[job.job_id] = job
     touched.set(job.job_id, ++touchSeq)
+    if (before) settle(before, job)
+  }
+
+  /**
+   * 调度台上的任务换了状态：防抖重读调度信息，结束了通知历史表；进出排队、排队中改了优先级就重读排队。
+   * 不管新状态来自事件、回执还是补读的详情都走这里：回执和详情先把版本记下，之后同一版本的事件会被挡掉。
+   */
+  function settle(before: JobView, after: JobView): void {
+    if (after.state !== before.state) {
+      later('health', HEALTH_DEBOUNCE_MS, () => void loadHealth())
+      if (isTerminal(after.state) && !isTerminal(before.state)) finishedTick.value += 1
+    }
+    if (movesQueue(before, after)) refreshQueueSoon()
   }
 
   /** 列表或详情读到的版本；比已知的旧就不用（事件可能先到，任务也可能已经结束移走） */
@@ -290,10 +304,11 @@ export const useTasksStore = defineStore('tasks', () => {
   function applyJobEvent(event: MediaEvent, id: string): boolean {
     const payload = event.payload ?? {}
     if (!gate.accept(id, payload.revision)) return false
-    if (event.event_type === 'job.finished') finishedTick.value += 1
     const state = typeof payload.state === 'string' ? payload.state : null
     const known = jobs.value[id]
     if (!known) {
+      // 调度台上的任务结束由 place 通知历史表；不在调度台上的看事件类型
+      if (event.event_type === 'job.finished') finishedTick.value += 1
       // 没在调度台上、又已经完成的任务不用补读
       if (state === null || jobState(state).lane !== 'done') queueRefetch(id)
       if (state !== null && jobState(state).lane === 'queued') refreshQueueSoon()
@@ -307,7 +322,6 @@ export const useTasksStore = defineStore('tasks', () => {
     place(next)
     const stateChanged = next.state !== known.state || event.event_type === 'job.finished'
     if (stateChanged) queueRefetch(id)
-    if (movesQueue(known, next)) refreshQueueSoon()
     return stateChanged
   }
 
@@ -427,6 +441,8 @@ export const useTasksStore = defineStore('tasks', () => {
       const receipt = await sendTracked(writeKey.job(action, job.job_id), fresh, net.send)
       applyReceipt(job.job_id, receipt)
       await refreshJob(job.job_id)
+      // 任务不在调度台上时（例如从历史里打开再重试）place 看不到状态变化，这里补一次
+      later('health', HEALTH_DEBOUNCE_MS, () => void loadHealth())
       return receipt
     } catch (err) {
       if (!(err instanceof AbortError)) void refreshJob(job.job_id)
