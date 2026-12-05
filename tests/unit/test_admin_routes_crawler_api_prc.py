@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from admin import routes_crawler_api
+from admin import routes_crawler_api, routes_crawler_tasks_api
 
 
 def test_resolve_default_deliver_target_parses_string_false_enabled(monkeypatch) -> None:
@@ -62,7 +62,7 @@ def test_payload_to_plan_parses_false_string_enabled(monkeypatch) -> None:
 
     monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: SimpleNamespace(sources=[]))
 
-    plan = routes_crawler_api._payload_to_plan({"enabled": "false", "freq": "manual"}, include_keywords=False)
+    plan = routes_crawler_tasks_api._payload_to_plan({"enabled": "false", "freq": "manual"}, include_keywords=False)
 
     assert plan["enabled"] is False
 
@@ -123,7 +123,7 @@ async def test_settings_update_parses_false_string_notify_enabled(monkeypatch) -
 
 
 def test_to_task_parses_persisted_false_string_flags() -> None:
-    task = routes_crawler_api._to_task(
+    task = routes_crawler_tasks_api._to_task(
         {
             "id": "plan-1",
             "enabled": "false",
@@ -139,7 +139,7 @@ def test_to_task_parses_persisted_false_string_flags() -> None:
 
 
 def test_to_task_tolerates_dirty_persisted_page_limit() -> None:
-    task = routes_crawler_api._to_task(
+    task = routes_crawler_tasks_api._to_task(
         {
             "id": "plan-1",
             "enabled": True,

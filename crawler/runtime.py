@@ -13,6 +13,7 @@ from core.bool_flags import parse_bool_flag
 from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_bool, env_float, env_int
 from core.exceptions.policy import build_runtime_policy_details
+from core.log_helper import log_helper
 from core.logging import get_biz_logger, get_trace_id
 from core.loop_local import loop_local
 from core.suppress import suppress
@@ -425,6 +426,25 @@ def _build_ctx(cfg) -> dict[str, Any]:
     return ctx
 
 
+@log_helper
+def _job_backoff_delay(job: Any, next_backoff: Callable[[int], Any] | None = None) -> Any:
+    """失败作业下次重试前等几秒；算不出来时回退到 30 秒并告警。没传 next_backoff 时用调用那一刻的模块级 next_backoff_sec。"""
+    try:
+        return (next_backoff or next_backoff_sec)(int(job.attempt or 0))
+    except Exception as backoff_error:
+        delay = 30
+        biz.warn(
+            "⚠️ 任务退避时间计算失败：已回退到 30 秒默认重试间隔，请检查 attempt 数据或 next_backoff_sec 入参。",
+            job_id=str(job.id),
+            尝试次数=int(job.attempt or 0),
+            默认秒数=delay,
+            影响="任务仍会继续重试，但本次不会使用预期的退避曲线。",
+            建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
+            exc=backoff_error,
+        )
+        return delay
+
+
 async def run_once(
     app_state: Any | None = None,
     *,
@@ -509,19 +529,7 @@ async def run_once(
                 biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
             except Exception as e:
                 failed += 1
-                try:
-                    delay = next_backoff_sec_fn(int(job.attempt or 0))
-                except Exception as backoff_error:
-                    delay = 30
-                    biz.warn(
-                        "⚠️ 任务退避时间计算失败：已回退到 30 秒默认重试间隔，请检查 attempt 数据或 next_backoff_sec 入参。",
-                        job_id=str(job.id),
-                        尝试次数=int(job.attempt or 0),
-                        默认秒数=delay,
-                        影响="任务仍会继续重试，但本次不会使用预期的退避曲线。",
-                        建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
-                        exc=backoff_error,
-                    )
+                delay = _job_backoff_delay(job, next_backoff_sec_fn)
                 runtime_policy = build_runtime_policy_details("crawler.job.runtime_failed")
                 storage_runtime_policy = {key: value for key, value in runtime_policy.items() if key != "trace_id"}
                 failure_payload = {
@@ -668,6 +676,45 @@ def _record_busy_run_result(busy_run: dict[str, Any]) -> None:
         biz.set_result("warn", f"⚠️ 立即运行未启动：该计划的{owner}还在进行", 在跑run=busy_run["id"], 触发=busy_run["trigger"])
 
 
+@log_helper
+async def _execute_plan_job(pool: SQLitePool, job: Any, ctx: dict[str, Any], *, run_id: str) -> bool:
+    """立即运行亲手跑一个作业：跑完标记完成、返回 True；失败按退避时间放回队列重试、返回 False。"""
+    biz.step(
+        "领取并执行任务",
+        job_id=str(job.id),
+        kind=str(job.kind),
+        source=str(job.source),
+        attempt=int(job.attempt or 0),
+        run_id=run_id,
+    )
+    try:
+        await mark_heartbeat(pool, job.id, progress_done=0, progress_total=0)
+        result = await run_job(pool, job, ctx)
+        await mark_done(pool, job.id, result)
+        biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
+        return True
+    except Exception as e:
+        delay = _job_backoff_delay(job)
+        await mark_failed(
+            pool,
+            job.id,
+            attempt=int(job.attempt or 0),
+            next_delay_sec=int(delay),
+            error=f"{type(e).__name__}: {e}",
+        )
+        biz.warn(
+            "任务失败（已回退重试）：详情见字段。建议：查看异常堆栈定位具体错误点。",
+            job_id=str(job.id),
+            kind=str(job.kind),
+            source=str(job.source),
+            error=str(e),
+            next_delay_sec=int(delay),
+            run_id=run_id,
+            exc_info=True,
+        )
+        return False
+
+
 async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
     """Step2 PR2: run one specific plan once.
 
@@ -741,52 +788,10 @@ async def _run_plan_once_unlocked(app_state: Any | None = None, *, plan_id: str)
                 stop_reason = delayed_stop
                 break
 
-            biz.step(
-                "领取并执行任务",
-                job_id=str(job.id),
-                kind=str(job.kind),
-                source=str(job.source),
-                attempt=int(job.attempt or 0),
-                run_id=run_id,
-            )
-            try:
-                await mark_heartbeat(pool, job.id, progress_done=0, progress_total=0)
-                result = await run_job(pool, job, ctx)
-                await mark_done(pool, job.id, result)
+            if await _execute_plan_job(pool, job, ctx, run_id=run_id):
                 processed += 1
-                biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
-            except Exception as e:
+            else:
                 failed += 1
-                try:
-                    delay = next_backoff_sec(int(job.attempt or 0))
-                except Exception as backoff_error:
-                    delay = 30
-                    biz.warn(
-                        "⚠️ 任务退避时间计算失败：已回退到 30 秒默认重试间隔，请检查 attempt 数据或 next_backoff_sec 入参。",
-                        job_id=str(job.id),
-                        尝试次数=int(job.attempt or 0),
-                        默认秒数=delay,
-                        影响="任务仍会继续重试，但本次不会使用预期的退避曲线。",
-                        建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
-                        exc=backoff_error,
-                    )
-                await mark_failed(
-                    pool,
-                    job.id,
-                    attempt=int(job.attempt or 0),
-                    next_delay_sec=int(delay),
-                    error=f"{type(e).__name__}: {e}",
-                )
-                biz.warn(
-                    "任务失败（已回退重试）：详情见字段。建议：查看异常堆栈定位具体错误点。",
-                    job_id=str(job.id),
-                    kind=str(job.kind),
-                    source=str(job.source),
-                    error=str(e),
-                    next_delay_sec=int(delay),
-                    run_id=run_id,
-                    exc_info=True,
-                )
 
             await _try_finalize_run_snapshot(pool, run_id=run_id)
 
