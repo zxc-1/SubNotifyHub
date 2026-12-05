@@ -24,6 +24,7 @@ export default mergeConfig(
           'src/api/client.ts',
           'src/api/media/cooldown.ts',
           'src/api/media/directories.ts',
+          'src/api/media/directoryActions.ts',
           'src/api/media/errors.ts',
           'src/api/media/events.ts',
           'src/api/media/idempotency.ts',

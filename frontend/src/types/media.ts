@@ -118,5 +118,9 @@ export type CloudAccountView = Schemas['CloudAccountView']
 /** /directories 的一项（文件夹或文件） */
 export type DirEntry = Schemas['_Entry']
 export type DirPage = Schemas['Page__Entry_']
+export type DirectoryPreviewRequest = Schemas['DirectoryPreviewRequest']
+/** 目录动作冻结的计划（GET /directory-actions/{preview_job_id}） */
+export type DirectoryPlan = Schemas['DirectoryPreviewView']
+export type DirectoryChange = Schemas['DirectoryChangeView']
 export type StrmProfileView = Schemas['ProfileView']
 export type StrmProfilePage = Schemas['Page_ProfileView_']
