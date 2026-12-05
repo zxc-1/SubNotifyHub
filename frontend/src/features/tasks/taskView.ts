@@ -240,6 +240,19 @@ export function deliveryStateLabel(state: string, kind: string): string {
   return DELIVERY_STATES[state] ?? state
 }
 
+/** 操作回执（operation.updated 事件）的状态：已准备 → 已发出 → 已确认 / 结果待核实 / 被拒绝 */
+const OPERATION_STATES: Record<string, string> = {
+  prepared: '已准备',
+  dispatched: '已发出',
+  confirmed: '已确认',
+  unknown: '结果待核实',
+  rejected: '被拒绝',
+}
+
+export function operationStateLabel(state: string): string {
+  return OPERATION_STATES[state] ?? state
+}
+
 export function deliveryKindLabel(kind: string): string {
   if (kind === 'emby.refresh') return 'Emby 刷新'
   if (kind === 'notify') return '通知'

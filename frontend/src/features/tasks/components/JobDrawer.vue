@@ -30,6 +30,7 @@ import {
   deliveryStateLabel,
   durationsText,
   errorText,
+  operationStateLabel,
   originLabel,
   priorityOptions,
 } from '../taskView'
@@ -323,7 +324,14 @@ function eventText(e: EventView): string {
   if (typeof message === 'string' && message) return message
   const label = EVENT_LABELS[e.event_type] ?? e.event_type
   const state = e.payload?.state
-  return typeof state === 'string' ? `${label}：${jobState(state).label}` : label
+  return typeof state === 'string' ? `${label}：${eventStateLabel(e.event_type, state)}` : label
+}
+
+/** 操作、投递事件带的是各自的状态，不是任务状态；投递事件不带渠道，sent 统一写「已发送」 */
+function eventStateLabel(eventType: string, state: string): string {
+  if (eventType === 'operation.updated') return operationStateLabel(state)
+  if (eventType === 'delivery.updated') return deliveryStateLabel(state, '')
+  return jobState(state).label
 }
 
 const copied = ref(false)

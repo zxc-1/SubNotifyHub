@@ -179,6 +179,26 @@ describe('任务详情抽屉', () => {
     expect(w.text()).toContain('任务结束：完成')
   })
 
+  it('操作、投递事件的状态写中文，不按任务状态翻译（任务状态表里没有 dispatched）', async () => {
+    const items = [
+      event({ event_id: 1, event_type: 'operation.updated', payload: { state: 'dispatched' } }),
+      event({
+        event_id: 2,
+        event_type: 'operation.updated',
+        code: 'OPERATION_OUTCOME_UNKNOWN',
+        payload: { state: 'unknown' },
+      }),
+      event({ event_id: 3, event_type: 'delivery.updated', payload: { state: 'sent' } }),
+    ]
+    net.jobEvents.mockResolvedValue({ items, next_cursor: null, total: null })
+    const w = await open(detail())
+    const text = w.text()
+    expect(text).toContain('操作更新：已发出')
+    expect(text).toContain('操作更新：结果待核实')
+    expect(text).toContain('投递更新：已发送')
+    expect(text).not.toContain('dispatched')
+  })
+
   it('取消要先确认，写明已保存的文件不会删；不确认就不发请求', async () => {
     const w = await open(detail())
     confirm.mockResolvedValueOnce(false)
