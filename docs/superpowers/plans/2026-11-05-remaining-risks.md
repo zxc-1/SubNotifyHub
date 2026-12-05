@@ -122,15 +122,37 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
 12-04 合完 #333 以后补验：配置页「错误」一栏显示 Telegram 的拒绝原因 `Telegram sendMessage failed: Bad Request: chat not found`，补发成功。
 部分送达只用假 Telegram 测过，没在真实机器人上复现。）
 
-- CD2：11-08～10 在本机 CloudDrive2 1.1.3（挂 115open）上实测过两种模式的投递、「测试 CD2」的四种目录情况、重复投递、API Token 带根目录（修复见 54fa7419、aa56190b、fa156bd3）。任务被清出离线列表后去保存目录按任务名找回文件（80d66a58）只验到「列表里查不到时报 not_found」：测试磁力 4 分钟没下完，按名字找到文件那一步没在真实 CD2 上走通，只有单测。
-  12-04 用同一个 CD2 只读查了 115open 账号的离线列表（`ListAllOfflineFiles` 第一页 30 条）：FINISHED（status 2）的 `percendDone` 是 100.0，有 2 条是 99.0，刻度是 0–100，`cd2_task_flow._percent` 不用改（FINISHED 直接给 100 也对）；ERROR（status 3）是 0～0.5 的小数。按名字找回文件仍要提交一个测试磁力、等它下完再从离线列表清掉才验得到，会往 115 写东西，没做。
-- TG webhook 的 `secret_token`、登记失败后台重试：没对真实机器人调过 `setWebhook`。
+- CD2：11-08～10 在本机 CloudDrive2 1.1.3（挂 115open）上实测过两种模式的投递、「测试 CD2」的四种目录情况、重复投递、API Token 带根目录（修复见 54fa7419、aa56190b、fa156bd3）。
+  12-04 用同一个 CD2 只读查了 115open 账号的离线列表（`ListAllOfflineFiles` 第一页 30 条）：FINISHED（status 2）的 `percendDone` 是 100.0，有 2 条是 99.0，刻度是 0–100，`cd2_task_flow._percent` 不用改（FINISHED 直接给 100 也对）；ERROR（status 3）是 0～0.5 的小数。
+  12-05 用户同意后，在同一个 CD2 上走通了「任务被清出离线列表后去保存目录按任务名找回文件」（80d66a58）：
+  - 把 Sintel 公开磁力提交到测试目录，十几秒下完，CD2 列出的任务名是 `Sintel`。
+  - 只删这条离线记录（`deleteFiles=False`），`get_download_task` 回 `not_found`，文件还在。
+  - 用临时 SQLite 爬虫库里的投递任务跑真实的 `poll_one_cd2_task`：按 `meta.cd2_name` 和按磁力 `dn` 都找回文件、标成功，`result_paths` 指向 `…/Sintel`；名字对不上的标失败 `cd2_task_not_found`。
+  - 测试文件删进了回收站，离线列表回到 2079 条。
+- TG webhook 的 `secret_token`、登记失败后台重试：12-05 用 cloudflared 临时地址对真实测试机器人验过。
+  - 启动时 `setWebhook` 连续 3 次 502（本机转发层注入），服务照常起来；10 秒后后台重试成功，日志里的地址末段打了码。
+  - Telegram 的投递（来源 91.108.5.18）带对了 `secret_token`，全部 200，机器人正常回复。
+  - 从公网伪造：路径 secret 错回 404，不带 / 带错 `X-Telegram-Bot-Api-Secret-Token` 回 403，带对的回 200。
+  - 测完重启回轮询，启动时 `deleteWebhook`，`getWebhookInfo` 的地址为空，临时地址已关。
 - HDHive 签到排队、进度落盘：没用真实账号跑。
 - MediaHelp 登录的几种失败（429、5xx、连不上、token 没写进 `.env`）：只对假服务测过。
   12-04 对本机真实 MediaHelp（127.0.0.1:3300）用不存在的账号登录一次：HTTP 401、JSON `{"code":401,"message":"用户名或密码错误"}`，按 `rejected`（账号或密码不对）处理，对得上。429 / 5xx / token 写不进去真实服务造不出来，仍只有假服务测。
 - Emby 自带的 Webhook 能不能加自定义请求头：官方文档没写，没在真实 Emby 上试，`?token=` 继续保留。
-- Telegram 按钮和回执：编辑说不准（5xx、429、没响应）时改发、晚到的点击、群里别人点，都只替换了 Telegram 接口测，没对真实机器人复现过。
+- Telegram 按钮和回执：12-04～05 用本机转发层（`URL_TELEGRAM_API` 指过去，请求照常转给 Telegram）在真实测试机器人上复现过。
+  - 编辑回 502、Telegram 其实已经改好：重试拿到 `message is not modified`，按完成处理，不改发。
+  - 编辑连续 3 次超时：改发一条新消息并删掉原消息。
+  - 「💾 保存」「💾▶️ 保存并执行」连点两下：只存一份、只跑一轮。webhook 模式下 Telegram 等第一下处理完才投第二下，走的是晚到那条路。
+  - Telegram 自己的 5xx / 429 造不出来，只能由转发层模拟。群里别人点按用户的决定没做。
+- 12-05 真机查出的问题，当天已合并进 main（还没出镜像）：
+  - #338（cd0e2b8b）：「🆕 最近入库」的查询还是 Postgres 写法，SQLite 上必报语法错误；采集面板的时间把 UTC 当本地时间，少 8 小时。
+  - #339（8dd396c3）：采集服务开着时，立即运行在后台 worker 还在跑剩下的作业时就报「采集完成 · 新增 N」，N 是立即执行自己跑完的作业数。现在结果是整轮的「入库 N 条 · 任务 d/t 完成」，TG 和网页通知都等跑完再出。
+  - #341（8f245910）：网页「立即运行」也是没跑完就提示「完成，抓到 N 条」；上一次立即运行剩下的作业还在后台抓时再点一次，
+    会另起一轮一起抓同一批版块（原来只挡定时 run）。现在网页按这一轮的状态提示，上一轮立即运行没跑完时网页和 TG 的立即运行都被挡住；
+    采集服务关着时排队作业没人跑，不挡。12-05 在 18041 上用浏览器点任务卡验过。
 - HDHive 同一个资源再解锁一次会不会再扣积分：没用真实账号试。这边已经挡住同一个资源同时解锁两次，解锁后把链接写回会话。
+  但一次「确认解锁」本身可能发出不止一个解锁请求：签名接口出错（超时、返回的不是 JSON、5xx 或业务失败）后，
+  `tg_bot/features/hdhive/service.py::unlock_resource` 会换资源页接口、再换旧接口重发解锁请求（一次点击最多走 3 个接口）。
+  请求其实已经到了 HDHive、只是回应丢了时，会不会重复扣分取决于 HDHive 对已解锁资源是否幂等。
 - 115 提交超时按「结果不确定」：外层 `wait_for` 到时抛 `TimeoutError` 这条路径在代码里对得上（默认 30 秒），但没对真实 115 试过；
   SDK 内部超时抛的类型按名字认（`ReadTimeout` / `WriteTimeout`），换 SDK 版本时要再核对。
 
