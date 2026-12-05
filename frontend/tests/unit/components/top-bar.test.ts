@@ -7,6 +7,7 @@ import { useAppStore } from '@/stores/app'
 // 图标随当前皮肤切换形态(反映状态),不再是与主题键雷同的静态太阳图标。
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/dashboard' }),
+  useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock('@/composables/useCmdPalette', () => ({
   useCmdPalette: () => ({ open: vi.fn() }),

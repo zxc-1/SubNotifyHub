@@ -34,6 +34,19 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
+// 首页「媒体后端」卡片：默认原生后端不可用，不显示
+const mediaCard = vi.hoisted(() => ({ visible: false, refresh: vi.fn() }))
+vi.mock('@/features/dashboard/mediaBackend', async () => {
+  const { computed, ref } = await import('vue')
+  return {
+    useMediaBackendCard: () => ({
+      visible: computed(() => mediaCard.visible),
+      state: ref({ status: 'online', detail: '运行中' }),
+      refresh: mediaCard.refresh,
+    }),
+  }
+})
+
 describe('DashboardPage ready state', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -93,6 +106,49 @@ describe('DashboardPage ready state', () => {
     await nextTick()
 
     expect(wrapper.get('#recentViewAllLink').attributes('href')).toBe('/admin/dedup/monitor')
+  })
+
+  it('原生后端可用时多一张「媒体后端」卡，点进任务中心；刷新服务状态时一起刷新', async () => {
+    mediaCard.visible = true
+    const DashboardPage = (await import('@/features/dashboard/DashboardPage.vue')).default
+    const wrapper = mount(DashboardPage, {
+      global: {
+        stubs: {
+          RouterLink: { props: ['to'], template: '<a :href="String(to)"><slot /></a>' },
+          HotlistMini: true,
+          RecentList: true,
+          TrendBar: true,
+          LibraryDonut: true,
+        },
+      },
+    })
+    await nextTick()
+    const link = wrapper.get('[data-test="media-backend-card"]')
+    expect(link.attributes('href')).toBe('/admin/tasks')
+    expect(link.text()).toContain('媒体后端')
+    expect(link.text()).toContain('运行中')
+    await wrapper.get('#btnRefreshServices').trigger('click')
+    expect(mediaCard.refresh).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+    mediaCard.visible = false
+  })
+
+  it('原生后端不可用时没有「媒体后端」卡', async () => {
+    const DashboardPage = (await import('@/features/dashboard/DashboardPage.vue')).default
+    const wrapper = mount(DashboardPage, {
+      global: {
+        stubs: {
+          RouterLink: true,
+          HotlistMini: true,
+          RecentList: true,
+          TrendBar: true,
+          LibraryDonut: true,
+        },
+      },
+    })
+    await nextTick()
+    expect(wrapper.find('[data-test="media-backend-card"]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('names the shared bridge without claiming its clients were health checked', async () => {

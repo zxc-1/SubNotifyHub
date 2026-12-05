@@ -1,8 +1,8 @@
 // features/media/useMediaActivity.ts —— 媒体管理页头「进行中」呼吸点的数据源
 // 让用户在任意媒体子页都能看到秒传是否有任务在跑。只取全量计数（limit=1 + status_counts），不拉列表；
 // 状态模块级共享，短时间内切子页不重复请求。纯展示：请求失败时保持不亮，401 等由 ApiClient 统一处理。
-import { readonly, ref } from 'vue'
-import { useApi } from '@/composables/useApi'
+import { hasInjectionContext, inject, readonly, ref } from 'vue'
+import { API_KEY } from '@/composables/useApi'
 import { isRunningTask } from '@/features/rapid/utils'
 
 const REFRESH_MIN_INTERVAL_MS = 5_000
@@ -21,9 +21,11 @@ function hasActiveRapidTask(counts: Record<string, number>): boolean {
 }
 
 export function useMediaActivity() {
-  const api = useApi()
+  // 顶栏这类外壳组件也会用：没注入 ApiClient 的单测里不请求、不亮
+  const api = hasInjectionContext() ? inject(API_KEY, null) : null
 
   async function load(): Promise<void> {
+    if (!api) return
     try {
       const raw = await api.get<{ data?: TaskCountsPage } & TaskCountsPage>('/api/netdisk-rapid/tasks', { limit: 1 }, { noCache: true })
       const page = raw?.data ?? raw

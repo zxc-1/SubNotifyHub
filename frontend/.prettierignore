@@ -1,6 +1,8 @@
 # 自动生成的文件——由 `pnpm generate-types` 从 openapi.json 生成，
 # 格式由 openapi-typescript 决定；CI 会重新生成并 diff，prettier 不得改写它。
 src/types/api.ts
+# 同上，由 `pnpm gen:media-types` 从原生媒体后端合同生成。
+src/types/media.generated.ts
 
 # 构建产物与测试报告
 dist

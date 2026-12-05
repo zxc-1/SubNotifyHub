@@ -14,7 +14,8 @@
     "test:unit": "node scripts/vitest-run.mjs",
     "test:e2e": "playwright test",
     "dump:openapi": "node scripts/dump-openapi.mjs",
-    "generate-types": "openapi-typescript ./openapi.json -o src/types/api.ts"
+    "generate-types": "openapi-typescript ./openapi.json -o src/types/api.ts",
+    "gen:media-types": "node scripts/gen-media-types.mjs"
   },
   "dependencies": {
     "@vueuse/core": "^12.5.0",
