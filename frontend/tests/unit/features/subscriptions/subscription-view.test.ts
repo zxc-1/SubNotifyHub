@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
+  batchEditSummary,
   batchRunItemView,
   candidateDecision,
   cellState,
   inSelection,
+  lastRunText,
+  liveRun,
   nextRunText,
   originBadge,
   outcomeLabel,
+  posterHue,
   progressView,
   searchSourceLabel,
   sourceValidation,
@@ -88,6 +92,50 @@ describe('订阅卡片', () => {
       '4 小时后',
     )
     expect(nextRunText(makeSubscription({ next_run_at: null }), NOW)).toBe('还没排上')
+    // 暂停、归档时后端不排定时（next_run_at 为空），不能写成「还没排上」
+    expect(nextRunText(makeSubscription({ lifecycle: 'paused', next_run_at: null }), NOW)).toBe(
+      '暂停中，不定时运行',
+    )
+    expect(nextRunText(makeSubscription({ lifecycle: 'archived' }), NOW)).toBe('已归档，不再运行')
+  })
+
+  it('当前任务：最新一轮还没结束才显示；上次运行写结果和多久以前', () => {
+    expect(liveRun(makeSubscription({ latest_job_state: 'running' }))).toMatchObject({
+      label: '进行中',
+      tone: 'info',
+    })
+    expect(liveRun(makeSubscription({ latest_job_state: 'queued' }))?.label).toBe('排队中')
+    expect(liveRun(makeSubscription({ latest_job_state: 'succeeded' }))).toBeNull()
+    expect(liveRun(makeSubscription({ latest_job_state: null }))).toBeNull()
+    expect(lastRunText(makeSubscription(), NOW)).toBe('有更新 · 2 小时前')
+    expect(lastRunText(makeSubscription({ last_outcome: null }), NOW)).toBe('2 小时前')
+    expect(lastRunText(makeSubscription({ last_outcome: null, last_run_at: null }), NOW)).toBeNull()
+  })
+
+  it('没有海报时按 TMDB ID 取底色：同一部每次一样，在 0～359 之间', () => {
+    expect(posterHue(1396)).toBe(posterHue(1396))
+    expect(posterHue(1396)).not.toBe(posterHue(438631))
+    for (const id of [0, 1, 1396, 438631, 9_999_999]) {
+      expect(posterHue(id)).toBeGreaterThanOrEqual(0)
+      expect(posterHue(id)).toBeLessThan(360)
+    }
+  })
+
+  it('批量结果：数成功的；失败的逐个写名称和原因', () => {
+    const titles: Record<string, string> = { sub_a: '绝命毒师', sub_c: '沙丘' }
+    const summary = batchEditSummary(
+      [
+        { subscription_id: 'sub_a', status: 'updated', revision: 4 },
+        { subscription_id: 'sub_c', status: 'failed', reason: 'JOB_ALREADY_ACTIVE' },
+        { subscription_id: 'sub_x', status: 'failed', reason: 'BRAND_NEW_CODE' },
+      ],
+      (id) => titles[id] ?? null,
+    )
+    expect(summary.updated).toBe(1)
+    expect(summary.failed).toEqual([
+      { subscription_id: 'sub_c', title: '沙丘', reason: '已经有任务在跑' },
+      { subscription_id: 'sub_x', title: 'sub_x', reason: 'BRAND_NEW_CODE' },
+    ])
   })
 })
 
@@ -158,8 +206,8 @@ describe('自选来源、搜索预览、批量运行', () => {
     expect(batchRunItemView(makeBatchRunItem()).label).toBe('已新建一轮')
     expect(batchRunItemView(makeBatchRunItem({ status: 'reused' })).label).toBe('复用进行中的一轮')
     expect(
-      batchRunItemView(makeBatchRunItem({ status: 'skipped', reason: 'PAUSED' })),
-    ).toMatchObject({ label: '跳过', reason: 'PAUSED' })
+      batchRunItemView(makeBatchRunItem({ status: 'skipped', reason: 'SUBSCRIPTION_NOT_ACTIVE' })),
+    ).toMatchObject({ label: '跳过', reason: '订阅已不在启用状态' })
     expect(
       batchRunItemView(makeBatchRunItem({ status: 'failed', reason: 'TARGET_SPACE_LOW' })),
     ).toMatchObject({ label: '失败', tone: 'danger', reason: '目标网盘剩余空间不足' })

@@ -2,9 +2,15 @@
 // 取值都按后端代码里的真实取值写（application/usecases/media_workflows/subscriptions.py、
 // subscription_finalize.py、services/media_workflows/subscriptions/selection.py 等），没见过的值原样显示。
 import { codeTitle } from '@/api/media/errors'
-import type { Tone } from '@/features/media/jobPresentation'
-import { until } from '@/features/tasks/taskView'
+import {
+  isTerminal,
+  jobState,
+  type JobStateView,
+  type Tone,
+} from '@/features/media/jobPresentation'
+import { ago, until } from '@/features/tasks/taskView'
 import type {
+  BatchEditResult,
   BatchRunItem,
   ManualSourceView,
   SearchCandidate,
@@ -94,13 +100,68 @@ export function originBadge(origin: string): string {
   return ORIGIN_BADGES[origin] ?? origin
 }
 
+/**
+ * 下次运行。暂停、归档的订阅后端不排定时（next_run_at 为空）；定时全局暂停时也为空，
+ * 那时写「还没排上」（这里拿不到全局暂停的状态）。
+ */
 export function nextRunText(
-  sub: Pick<SubscriptionView, 'schedule' | 'next_run_at'>,
+  sub: Pick<SubscriptionView, 'schedule' | 'next_run_at' | 'lifecycle'>,
   now: number,
 ): string {
+  if (sub.lifecycle === 'archived') return '已归档，不再运行'
+  if (sub.lifecycle === 'paused') return '暂停中，不定时运行'
   if (sub.schedule.enabled !== true) return '定时未开启'
   const next = Date.parse(sub.next_run_at ?? '')
   return Number.isFinite(next) ? until(next, now) : '还没排上'
+}
+
+/** 卡片上的当前任务（最新一轮 subscription.run）：还没结束才显示，待人工确认也算 */
+export function liveRun(sub: Pick<SubscriptionView, 'latest_job_state'>): JobStateView | null {
+  const state = sub.latest_job_state
+  if (!state || isTerminal(state)) return null
+  return jobState(state)
+}
+
+/** 上次运行：结果和多久以前，都没有时为 null */
+export function lastRunText(
+  sub: Pick<SubscriptionView, 'last_outcome' | 'last_run_at'>,
+  now: number,
+): string | null {
+  const outcome = outcomeLabel(sub.last_outcome)
+  const at = Date.parse(sub.last_run_at ?? '')
+  const parts = [outcome, Number.isFinite(at) ? ago(at, now) : null].filter(Boolean)
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
+/** 订阅还没有海报（B9）时的底色：按 TMDB ID 取色相（黄金角），同一部每次一样 */
+export function posterHue(tmdbId: number): number {
+  return Math.round(Math.abs(tmdbId) * 137.508) % 360
+}
+
+export interface BatchFailure {
+  subscription_id: string
+  title: string
+  reason: string
+}
+
+/** 批量暂停、恢复、归档的逐项结果：数成功的，失败的逐个写名称和原因 */
+export function batchEditSummary(
+  items: BatchEditResult['items'],
+  titleOf: (id: string) => string | null,
+): { updated: number; failed: BatchFailure[] } {
+  let updated = 0
+  const failed: BatchFailure[] = []
+  for (const item of items) {
+    if (item.status === 'updated') updated += 1
+    else {
+      failed.push({
+        subscription_id: item.subscription_id,
+        title: titleOf(item.subscription_id) ?? item.subscription_id,
+        reason: reasonText(item.reason) ?? item.reason,
+      })
+    }
+  }
+  return { updated, failed }
 }
 
 interface EpisodeRange {
@@ -182,11 +243,15 @@ const VALIDATION: Record<string, Labeled> = {
   unchecked: { label: '还没核验', tone: 'neutral' },
 }
 
-/** 核验原因（application/usecases/media_workflows/search.py）；有说法的用说法 */
-const SOURCE_REASONS: Record<string, string> = {
+/**
+ * 原因码里错误表没有的：自选来源核验（application/usecases/media_workflows/search.py）、
+ * 批量运行的跳过原因（subscriptions.py 的 _apply_batch_item）
+ */
+const REASONS: Record<string, string> = {
   SHARE_EMPTY: '分享里没有文件',
   MAGNET_BTIH_REQUIRED: '磁力链接缺少 btih',
   RESOURCE_LINK_UNSUPPORTED: '不支持这种链接',
+  SUBSCRIPTION_NOT_ACTIVE: '订阅已不在启用状态',
 }
 
 export function sourceValidation(
@@ -239,7 +304,7 @@ export function batchRunItemView(item: BatchRunItem): Labeled & { reason: string
 
 function reasonText(code: string | null | undefined): string | null {
   if (!code) return null
-  return SOURCE_REASONS[code] ?? codeTitle(code) ?? code
+  return REASONS[code] ?? codeTitle(code) ?? code
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

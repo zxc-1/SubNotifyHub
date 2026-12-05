@@ -1,0 +1,43 @@
+/* features/subscriptions/subscriptions.css —— 订阅列表、详情共用的页面样式（类名 subs- 前缀）
+ * 原子（按钮、分段、下拉、卡片）用 features/media/media.css 的 m- 系列，这里只放订阅页自己的排版。
+ */
+
+.subs-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+  background: var(--m-fill-1);
+  border: 1px solid var(--m-line);
+}
+
+.subs-toolbar {
+  margin: 18px 0 18px;
+}
+.subs-toolbar .m-search {
+  flex-basis: 240px;
+}
+
+/* 海报墙：桌面 5～6 列，窄屏两列；卡片自己是 2:3 海报 + 文字 */
+.subs-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 18px 16px;
+}
+.subs-wall[aria-busy='true'] {
+  opacity: 0.7;
+  transition: opacity var(--motion) var(--easing);
+}
+@media (max-width: 768px) {
+  .subs-wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 10px;
+  }
+  .subs-toolbar .m-search {
+    flex-basis: 100%;
+  }
+}

@@ -14,7 +14,7 @@ export interface DirTarget {
 import { computed, onBeforeUnmount, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { describeMediaError } from '@/api/media/errors'
-import { rootIdOf, useMediaDirectoriesApi } from '@/api/media/directories'
+import { providerLabel, rootIdOf, useMediaDirectoriesApi } from '@/api/media/directories'
 import type { CloudAccountView, DirEntry } from '@/types/media'
 
 interface Crumb {
@@ -23,12 +23,6 @@ interface Crumb {
 }
 
 const PAGE = 100
-const PROVIDERS: Record<CloudAccountView['provider_id'], string> = {
-  pan115: '115',
-  quark: '夸克',
-  uc: 'UC',
-  cloud189: '天翼',
-}
 
 const props = withDefaults(
   defineProps<{
@@ -74,7 +68,7 @@ const label = computed(() => {
 
 function accountLabel(a: CloudAccountView): string {
   const state = a.state === 'verified' ? '' : '（未核验）'
-  return `${PROVIDERS[a.provider_id] ?? a.provider_id} · ${a.name}${state}`
+  return `${providerLabel(a.provider_id)} · ${a.name}${state}`
 }
 
 async function load(path: Crumb[], cursor: string | null = null): Promise<void> {

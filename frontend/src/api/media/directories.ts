@@ -13,6 +13,18 @@ export interface DirectoriesQuery {
   include_files?: boolean
 }
 
+const PROVIDERS: Record<string, string> = {
+  pan115: '115',
+  quark: '夸克',
+  uc: 'UC',
+  cloud189: '天翼',
+}
+
+/** 网盘的中文名；没见过的原样显示 */
+export function providerLabel(provider: string): string {
+  return PROVIDERS[provider] ?? provider
+}
+
 /** 网盘根目录的 ID：天翼是 -11，其他网盘是 0（integrations/media_workflows/cloud_drive.py） */
 export function rootIdOf(provider: CloudAccountView['provider_id']): string {
   return provider === 'cloud189' ? '-11' : '0'

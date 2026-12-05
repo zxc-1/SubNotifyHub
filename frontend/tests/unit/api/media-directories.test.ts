@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiClient } from '@/api/client'
-import { mediaDirectoriesApi, rootIdOf } from '@/api/media/directories'
+import { mediaDirectoriesApi, providerLabel, rootIdOf } from '@/api/media/directories'
 
 function fakeClient() {
   return {
@@ -34,5 +34,11 @@ describe('网盘账号和目录接口', () => {
     expect(rootIdOf('cloud189')).toBe('-11')
     expect(rootIdOf('pan115')).toBe('0')
     expect(rootIdOf('quark')).toBe('0')
+  })
+
+  it('网盘写中文名，没见过的原样显示', () => {
+    expect(providerLabel('pan115')).toBe('115')
+    expect(providerLabel('cloud189')).toBe('天翼')
+    expect(providerLabel('baidu')).toBe('baidu')
   })
 })
