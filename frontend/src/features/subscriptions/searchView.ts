@@ -220,6 +220,9 @@ export function candidateView(candidate: SearchCandidate): CandidateView {
       ? (VERIFICATION[candidate.verification_stage] ?? null)
       : null,
     rank: rankComponents(quality.rank_components ?? {}),
-    qualityReasons: (quality.reason_codes ?? []).map((code) => reasonText(code) ?? code),
+    // 质量不过时，不用 / 待确认的原因就是第一个质量原因（search/selector.py）：这里只写另外的，不重复
+    qualityReasons: (quality.reason_codes ?? [])
+      .filter((code) => code !== candidate.reason_code)
+      .map((code) => reasonText(code) ?? code),
   }
 }

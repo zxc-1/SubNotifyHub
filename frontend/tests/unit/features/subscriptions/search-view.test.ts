@@ -136,7 +136,22 @@ describe('搜索预览：候选', () => {
       }),
     )
     expect(rejected.reason).toBe('分辨率低于下限')
-    expect(rejected.qualityReasons).toEqual(['分辨率低于下限', '命中排除项'])
+    // 不用的原因就是第一个质量原因（search/selector.py），质量那行只写另外的，不重复
+    expect(rejected.qualityReasons).toEqual(['命中排除项'])
+    const onlyOne = candidateView(
+      makeCandidate({
+        decision: 'review',
+        reason_code: 'QUALITY_RESOLUTION_UNKNOWN',
+        quality_decision: {
+          allowed: false,
+          policy_revision: 3,
+          reason_codes: ['QUALITY_RESOLUTION_UNKNOWN'],
+          rank_components: {},
+        },
+      }),
+    )
+    expect(onlyOne.reason).toBe('看不出分辨率')
+    expect(onlyOne.qualityReasons).toEqual([])
 
     const locked = candidateView(
       makeCandidate({
