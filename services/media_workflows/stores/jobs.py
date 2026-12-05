@@ -28,6 +28,7 @@ from services.media_workflows.stores.job_views import (
     folded_task_name,
     job_detail_in,
     job_progress_in,
+    with_previous_counts,
 )
 from services.media_workflows.stores.outbox import OutboxStore, job_postprocess_in
 from services.media_workflows.subscriptions.checkpoints import subscription_step_key
@@ -453,6 +454,7 @@ class JobStore:
             raise _media_error("VALIDATION_ERROR", "Invalid job step checkpoint")
         if existing is not None and existing["state"] == "confirmed":
             return
+        payload = with_previous_counts(payload, existing, processed, total)
         await tx.execute(
             """
             INSERT INTO mw_job_steps (job_id,step_key,ordinal,state,checkpoint_json,processed,total,error_code,updated_at_ms)

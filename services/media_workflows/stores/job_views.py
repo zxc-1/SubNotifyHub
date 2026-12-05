@@ -61,6 +61,21 @@ def _step_progress(step: Row) -> dict:
     }
 
 
+def with_previous_counts(payload: dict, previous: Row | None, processed: int, total: int | None) -> dict:
+    """The checkpoint a step stores: the count fields its previous checkpoint wrote stay unless this one rewrites them.
+
+    Whether a step counted is read from its latest checkpoint (_shown_processed), so without this a step that
+    counted zero and then only reported its state would show null, and a counted step would lose its unit.
+    processed and total keep the values the step row carries over anyway.
+    """
+    if previous is None:
+        return payload
+    earlier = json.loads(previous["checkpoint_json"])
+    current = {"processed": processed, "total": total, "unit": earlier.get("unit")}
+    carried = {key: current[key] for key in _COUNT_KEYS if key in earlier and key not in payload}
+    return {**payload, **carried} if carried else payload
+
+
 def checkpoint_progress(step_key: str, payload: dict, processed: int, total: int | None) -> dict:
     """The progress the job.updated event of one checkpoint carries."""
     shown = _shown_processed(processed, total, payload)

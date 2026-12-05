@@ -1,5 +1,7 @@
 """Job detail views the task center shows: failure reasons, closed steps, step labels, cancel marks and counts."""
 
+import json
+
 import pytest
 
 from services.media_workflows.migrations import apply_migrations
@@ -171,5 +173,31 @@ async def test_steps_that_count_nothing_report_processed_as_null(tmp_path):
             ("empty", 0),
             ("legacy_preview", None),
         ]
+    finally:
+        await store.close()
+
+
+async def test_counted_steps_keep_their_count_and_unit_after_a_status_only_checkpoint(tmp_path):
+    """计过数的步骤之后只报状态（例如只写游标），照样给数和单位：计过 0 的给 0，不是 null；处理程序自己写的字段原样保留。"""
+    store = await _store(tmp_path)
+    try:
+        job_id = (await store.create(command("recount"))).job_id
+        claim = await store.claim("worker", 100, 1000)
+        await store.checkpoint(claim, "empty", {"processed": 0, "unit": "files"})
+        await store.checkpoint(claim, "empty", {"state": "waiting", "cursor": "next"})
+        await store.checkpoint(claim, "counted", {"processed": 3, "unit": "files"})
+        await store.checkpoint(claim, "counted", {"state": "waiting"})
+        view = await store.get(job_id)
+        assert {step["key"]: step["processed"] for step in view["steps"]} == {"empty": 0, "counted": 3}
+        assert (view["progress"]["phase"], view["progress"]["processed"], view["progress"]["unit"]) == ("counted", 3, "files")
+        events = [event["payload"]["progress"] for event in await store.events.list(job_id=job_id) if event["step_key"]]
+        assert [(progress["phase"], progress["processed"], progress["unit"]) for progress in events] == [
+            ("empty", 0, "files"),
+            ("empty", 0, "files"),
+            ("counted", 3, "files"),
+            ("counted", 3, "files"),
+        ]
+        stored = await store._db.fetchone("SELECT checkpoint_json FROM mw_job_steps WHERE job_id=? AND step_key='empty'", (job_id,))
+        assert json.loads(stored[0])["cursor"] == "next"
     finally:
         await store.close()
