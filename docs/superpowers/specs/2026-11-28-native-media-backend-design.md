@@ -1,6 +1,6 @@
 # 原生媒体工作流后端设计
 
-2026-11-28 的后端设计以脱离 MediaHelp 为目标，首期以 115 为目标盘，其余受支持网盘作为来源。前端由 Claude 后续实现。2026-11-29 的隔离工作树已经具备原生运行时，本地验收使用临时库和受控外部服务，实际切换须逐项核对实机结果。[实施验收](../../evidence/native-media-backend-acceptance.md) · [运行手册](../../runbooks/native-media-backend.md) · [生产路由合同](../../contracts/native-media-backend-v1.openapi.json)
+2026-11-28 的后端设计以脱离 MediaHelp 为目标，首期以 115 为目标盘，其余受支持网盘作为来源。前端由 Claude 后续实现。2026-11-29 的隔离工作树已经具备原生运行时，本地验收使用临时库和受控外部服务，实际切换须逐项核对实机结果。[实施验收](../../evidence/native-media-backend-acceptance.md) · [运行手册](../runbooks/native-media-backend.md) · [生产路由合同](../../contracts/native-media-backend-v1.openapi.json)
 
 关联交付：
 

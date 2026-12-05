@@ -39,7 +39,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.export_medi
 
 - **订阅默认配置与智能目录。** `GET /api/media/subscription-defaults` 增加 `cleanup`、`organization`。新建订阅的 `policy.organize` 缺省/null 表示按每次受理时适用的 TMDB 规则自动整理，true/false 显式覆盖；已受理任务冻结结果与配置版本。`cleanup.upgrade_accounts` 按账号控制低清替换；`mode=per_account` 的 `accounts` 同时控制该账号云盘/STRM 归档清理。两组账号映射都按整份替换，`{}` 清空覆盖，未列账号跟随全局值。`GET/PUT /api/media/organization/legacy-rules` 读写原表单，`GET /organization/export?format=mediahelp` 导出旧格式，默认导出为原生完整格式；旧来源失配或未知模板返回 422。保存、导入和通用配置 PATCH 统一校验模板。详见[字段与流程核查](../../evidence/2026-12-03-subscription-tmdb-audit.md)。
 
-用户明确排除 OpenList、OpenList STRM、FN 和企业微信。本轮接口验收覆盖临时 SQLite、模拟网盘和受控 HTTP 对端。正式环境操作条件见[运行手册](../../runbooks/native-media-backend.md)。
+用户明确排除 OpenList、OpenList STRM、FN 和企业微信。本轮接口验收覆盖临时 SQLite、模拟网盘和受控 HTTP 对端。正式环境操作条件见[运行手册](../runbooks/native-media-backend.md)。
 
 本设计记录 2026-11-28 规划的 v1 合同。2026-11-29 的工作树已从已注册路由导出 89 个路径及 99 个操作。前端可按生成合同中的参数、状态码与媒体类型接入，通过运行实例的 capabilities 和 actions 决定可用操作。任务中心的 cancel、retry 共用一个枚举路径参数。各来源的实机前置条件见验收记录。[OpenAPI](../../contracts/native-media-backend-v1.openapi.json) · [已验证示例](../../contracts/native-media-backend-v1.examples.json) · [验收记录](../../evidence/native-media-backend-acceptance.md)
 
@@ -402,7 +402,7 @@ SourceOutcome 的 status=success/partial/failed/not_configured/unsupported/skipp
 }
 ```
 
-两站的 `access_mode` 接受 `auto`、`web`、`telegram_bot`、`api`。普通来源使用关键词，返回 `open_website` 或 `manage_telegram_session`、已配置时的 `open_bot` 动作。Bot 模式依赖当前 Telegram 用户会话，re0 默认用户名为 `HDHiveBot`，点115 需要经核实的 `bot_username`。普通入口的 `unlock_ready` 为 false。任务冻结模式和身份，账号更换后在回执中报告 `SESSION_IDENTITY_CHANGED`。[运行手册](../../runbooks/native-media-backend.md)
+两站的 `access_mode` 接受 `auto`、`web`、`telegram_bot`、`api`。普通来源使用关键词，返回 `open_website` 或 `manage_telegram_session`、已配置时的 `open_bot` 动作。Bot 模式依赖当前 Telegram 用户会话，re0 默认用户名为 `HDHiveBot`，点115 需要经核实的 `bot_username`。普通入口的 `unlock_ready` 为 false。任务冻结模式和身份，账号更换后在回执中报告 `SESSION_IDENTITY_CHANGED`。[运行手册](../runbooks/native-media-backend.md)
 
 TG 频道继续由 /config 管理（增删、enabled、priority、access），不另建配置中心。dian115 的 API Key/合法 SDK 绑定和 Telegram API Hash 经专用凭据服务保存；普通 config 只返回引用与状态。密钥不存在明确 MEDIA_KEY_MISSING，不隐式创建。re0 即 HDHive：已有模块与公开 OpenAPI 客户端为接入依据，缺配置/缺用户授权/新域名合同未验分别返回 not_configured/SEARCH_AUTH_REQUIRED/SEARCH_PROTOCOL_UNVERIFIED，不把任何占位接口算通过。
 

@@ -2,7 +2,7 @@
 
 验收依据为本机 MediaHelp 发布的订阅管理、订阅默认配置、STRM 任务、任务队列、TG Bot 指令任务、配置中心和网盘目录分析器的实际控件与请求，再核对恢复源码中的业务逻辑。交付包括管理 API、持久化、运行时执行、失败恢复和接口契约。用户已明确排除 OpenList／FN 集成、企业微信通知与 OpenList STRM。本次只实施后端。
 
-实际交付请查[七页验收矩阵](../../evidence/2026-12-03-mediahelp-backend-audit.md)与[运行手册](../../runbooks/native-media-backend.md)。最终迁移包括 005 指令任务、006 云账号、007 自动任务、008 订阅交付与清理、009 分享播放、010 Emby 服务、011 云账号默认值、012 改名历史、013 STRM 多映射任务、014 Emby Item 观察、015 维护任务、016 代理实例。既有 001 至 004 迁移保持原序及校验；不自动迁移部署库。
+实际交付请查[七页验收矩阵](../../evidence/2026-12-03-mediahelp-backend-audit.md)与[运行手册](../runbooks/native-media-backend.md)。最终迁移包括 005 指令任务、006 云账号、007 自动任务、008 订阅交付与清理、009 分享播放、010 Emby 服务、011 云账号默认值、012 改名历史、013 STRM 多映射任务、014 Emby Item 观察、015 维护任务、016 代理实例。既有 001 至 004 迁移保持原序及校验；不自动迁移部署库。
 
 订阅默认配置后续深查的更正与补齐见[TMDB 专项设计](2026-12-03-subscription-tmdb-fidelity-design.md)和[逐字段验收](../../evidence/2026-12-03-subscription-tmdb-audit.md)。该轮沿用配置 JSON，没有新增数据库迁移。
 
