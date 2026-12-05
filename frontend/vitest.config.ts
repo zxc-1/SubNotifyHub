@@ -72,6 +72,8 @@ export default mergeConfig(
           'src/features/media/useMediaJobActivity.ts',
           'src/features/rapid/store.ts',
           'src/features/subscriptions/api.ts',
+          'src/features/subscriptions/components/SeasonEpisodePicker.vue',
+          'src/features/subscriptions/selection.ts',
           'src/features/subscriptions/subscriptionView.ts',
           'src/features/tasks/api.ts',
           'src/features/tasks/components/DeliveryList.vue',
