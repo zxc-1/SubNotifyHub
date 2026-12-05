@@ -26,7 +26,7 @@
    - [x] DELETE：有版本的对象一律必填查询参数 `expected_revision`（maintenance-tasks、strm-tasks、strm-profiles、subscriptions、整理规则 / 模板、cloud-accounts 另带 `force`）；分享播放授权撤销（单向且幂等）、重命名历史清空（整表清空的追加日志）不带版本，理由写进契约测试 `tests/contract/test_native_media_route_style_contract.py`
    - [x] 资源式路由：strm-conversion 改为 `/tasks`、`/tasks/{id}`、`/tasks/{id}/cancel`、`/tasks/cleanup`、`/samples`、`/directories`、`/previews`；life-monitor 去掉 `POST /{action}`，启停走 `PATCH enabled`，重启 `POST /restart`
    - [x] 模型名：去掉 10 个带模块前缀的导出名（`_Episode`、`TemplateList`、`_Confirm`、`CleanupRequest` 撞名），生活事件 `AccountView` 改 `LifeMonitorAccountView`；契约测试拦模块前缀和 `___N` 去重后缀
-   - [ ] SubscriptionView 的 poster_path / backdrop_path / year：**暂停待定**。库里没有存过订阅的海报和背景图（TMDB 详情只在每轮运行时现取，运行的 metadata 步骤只存了 year，且随任务保留期删除）。两个做法：A 新增正向迁移 019 给 mw_subscriptions 加三列，每轮运行写入；B 不改表，从最近一轮的 metadata 步骤取，任务过保留期后会变空。涉及 schema，按全局规则先确认
+   - [ ] SubscriptionView 的 poster_path / backdrop_path / year：**12-05 定了做法 A**，放在本分支合并后的后续 PR。库里没有存过订阅的海报和背景图（TMDB 详情只在每轮运行时现取，运行的 metadata 步骤只存了 year，且随任务保留期删除）。两个做法：A 新增正向迁移 019 给 mw_subscriptions 加三列，每轮运行写入；B 不改表，从最近一轮的 metadata 步骤取，任务过保留期后会变空。涉及 schema，按全局规则先确认
    - 用户 22:00 补充（挡前端 P0，每条先 RED 再 GREEN，改完重导合同）：`tests/integration/media_workflows/test_frontend_p0_contract.py` 先 8 条全红，实现后 10 条全绿
    - [x] `/api/media/events` 无游标时从当前末尾开始（`EventStore.latest_id`，不低于保留水位），不重放保留期事件
    - [x] `/task-center`、`/jobs`、`/subscriptions`、`/deliveries`、`/health` 响应加 `event_cursor`（读列表前读取）；`/task-center/{engine}` 单页不带，避免和汇总页模型分叉
@@ -49,8 +49,8 @@
    - [x] 秒传项可空 `display_name`（只有分享链接时为 null，不带链接和提取码）
    - [x] `GET /jobs?view=history` 支持 `q`（task_name 子串不区分大小写，或 job_id 完全相等；游标绑定 q）
    - [x] B13：`TELEGRAM_LOGIN_INVALID` 401 → 409，`tests/contract/test_native_media_status_codes_contract.py` 扫描全部 `/api/media` 错误码不回 401
-   - [ ] B9 poster_url / backdrop_url：和 SubscriptionView 海报字段一起等 schema 决定
-   - [ ] B12 造数据命令（可选，未做）
+   - [ ] B9 poster_url / backdrop_url：12-05 定了做法 A（迁移 019 存 poster_path / backdrop_path / year，每轮运行的 metadata 步骤写入，另带回填命令；URL 走 poster_cache，返回前检查没被脱敏成 `[REDACTED_URL]`），和 SubscriptionView 海报字段一起放后续 PR
+   - [ ] B12 造数据命令：12-05 定了和 B9 放同一个后续 PR
 
 ## 验证与提交
 
@@ -62,7 +62,10 @@
 - [x] 运行手册按用户 12-05 的决定挪到 `docs/superpowers/runbooks/native-media-backend.md`，`check-local-only-paths` 不改；手册里 78 个相对链接和 5 份规格 / 计划里的引用同步改了，顺带把迁移序列更新到 018，补上「升级后回滚镜像要连库和 keyring 一起恢复备份」和升级前在正式库副本上演练 `check` / `apply`。`docs/contracts/native-media-backend-v1.examples.json` 和 openapi.json 一样不提交：导出器生成的文件和它逐字节相同，契约测试也是现导到临时目录再校验
 - [x] 第 8 批后（fb1392cd）导出副本全量：15874 passed / 1 failed / 9 skipped，315 s，唯一失败仍是上面那条依赖 `.git` 的用例
 - [x] 第一次推送被 pre-push 的 pr:gate 拦下：`test_site_web_search` 断言提取码 `a1b2` 不在 `repr(result)` 里，而 repr 里的 `secret_ref` 是 `uuid4().hex`，那次恰好含 `a1b2`；`test_account_binding` 断言 `123` 不在 `repr(fresh)` 里，会撞上随机的 `binding_id`（每次约 0.7%）。06134382 把提取码换成 `k7mq`、账号 ID 换成 9 位数字，断言不变。临时插件把随机 ID 固定成含旧值时，改前 3 个用例失败、改后 49 个全过；让随机 ID 带上新值模拟泄漏，3 个用例照样失败
-- [ ] 推远端同名分支备份，不开 PR、不合并（最后一个提交在导出副本再跑一次全量，通过后推送）
+- [x] 推远端同名分支备份（12-05 04:11 推到 908233ad，当时定的是不开 PR、不合并）
+- [x] 12-05 用户对「等你决定 / 剩余风险」9 条全部按建议做：B9 选 A、B12 一起做，放在本分支合并后的后续 PR；运行手册挪进 `docs/superpowers/runbooks/`（db4c56a5）；确认 telethon、python-socks 两个新依赖；把 main 合进分支后开草稿 PR 跑 CI，写明不要合并，合并顺序是本分支 → #337 → B9 / B12；偶发失败另开只改测试的 PR；生产不动，schema 以后先在正式库只读副本上演练、备份后再上
+- [x] 合并 main（b4a36069，18 个提交）：d1285846，不 rebase、不强推。8 个文件冲突两边都保留；合并后语义对不上的 5 处跟着改：原生快速订阅回执改用 `finish_with_kb`（先补用例，改前 4 failed），测试跟上 main 拆开的 MediaHelp 登录、`/search` 的 TMDB Key 检查、选择回调只弹提示不改消息、回执用例的假 ctx 补 `user_id`，细节在合并提交说明里。合并后全量 17509 passed / 1 failed / 9 skipped，唯一失败是 main 上就有的 `test_ui_filter_properties` 偶发（hypothesis 把源码里的 TRUEHD 当标题生成）；ruff、门禁（合并提交里 287 个 Python 文件实扫）、pr:gate、pre-push（build、e2e 87 个）通过；重导合同，openapi.json 的 SHA-256 前缀仍是 735c7399，和 #337 的前端类型一致
+- [x] 草稿 PR #344（标明不要合并）。偶发失败只改测试的 PR：#342（三类测试隔离）、#345（UI 过滤属性测试的标题生成器按 `_is_garbage_hint` 过滤，加守卫用例）。合并都等用户点名
 
 ## 进度记录
 
@@ -73,6 +76,8 @@
 - 12-05 01:10 任务 3 layering 23 → 0；application 下 12 个文件的 15 个 C901 已拆（transfer_jobs、automations、directory_actions、emby_deletions、emby_proxy、maintenance、organization_settings、search、share_recognition、strm_tasks、strm、subscription_library），runtime.py 的 start / stop、pan115_offline 的 ensure_submitted / reconcile 已拆。API 规格加「2026-12-04 增补合同」，运行手册「Claude 前端交接」同步。
 - 12-05 02:50 任务 3 收口：四个模块化子代理 02:16 被停（两个已完成并验证；订阅用例、测试拆分两个因接口报错中断），剩余的订阅流水线 / 生命周期和 4 个测试文件在主会话拆完；modularity、ruff、layering、静默异常、可读日志、热点门禁全部通过。PR #337 第 6、8 条实现转绿，规格 12-04 增补和运行手册补上 progress、q、display_name、401 → 409，合同重导。
 - 12-05 03:40 代码分 7 批提交（3eaa8ef2 … 44c416f3），每批都在导出副本验证过；第 7 批后导出副本全量只剩上面那条依赖 `.git` 的既有失败。第 8 批只提交 `docs/superpowers/` 下 29 份规格和计划；运行手册和 examples.json 被 `check-local-only-paths` 拦下，留在本地等决定。
+- 12-05 13:06 运行手册挪进 `docs/superpowers/runbooks/`（db4c56a5）。
+- 12-05 14:18 合并 main（d1285846），14:24 推送（pre-push 全过），14:29 开草稿 PR #344；14:33 `test_ui_filter_properties` 偶发失败另开 #345。
 
 ## 测试改写说明（功能按决定移除，断言保留原意）
 
