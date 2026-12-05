@@ -103,6 +103,17 @@ describe('SubscriptionForm', () => {
     expect(last(w).organize).toBeNull()
   })
 
+  it('整理时写明规则路径怎么算（相对接在保存目录下，/ 开头从网盘根目录算）；不整理时不写', async () => {
+    const w = form(draftFromDefaults(ctx))
+    const hint = () => w.find('[data-test="organize-hint"]')
+    expect(hint().text()).toContain('相对路径放在上面选的目录下')
+    expect(hint().text()).toContain('以 / 开头的从网盘根目录算')
+    await w.setProps({ modelValue: { ...draftFromDefaults(ctx), organize: true } })
+    expect(hint().exists()).toBe(true)
+    await w.setProps({ modelValue: { ...draftFromDefaults(ctx), organize: false } })
+    expect(hint().exists()).toBe(false)
+  })
+
   it('有错误的分区标红并写原因', () => {
     const w = form(draftFromDefaults(ctx), {
       errors: { target: '先选存到哪个网盘目录', files: '最小文件不能比最大文件还大' },

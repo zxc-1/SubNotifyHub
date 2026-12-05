@@ -200,6 +200,9 @@ function onOrganize(event: Event): void {
           <option v-for="o in ORGANIZE" :key="o.value" :value="o.value">{{ o.label }}</option>
         </select>
       </label>
+      <p v-if="organizeValue !== 'no'" class="sf-hint" data-test="organize-hint">
+        TMDB 智能目录规则里的相对路径放在上面选的目录下，以 / 开头的从网盘根目录算。
+      </p>
     </section>
 
     <PolicyGroups

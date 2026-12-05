@@ -52,7 +52,15 @@ function pick(cell: MatrixCell): void {
       </ul>
       <div class="em-rows">
         <div v-for="row in rows" :key="row.season" class="em-row">
-          <span class="em-season">{{ row.name }}</span>
+          <div class="em-season">
+            <span class="em-season-name">{{ row.name }}</span>
+            <span
+              v-if="row.wanted > 0"
+              class="em-season-count m-num"
+              :data-season-count="row.season"
+              >已保存 {{ row.saved }} / {{ row.wanted }}</span
+            >
+          </div>
           <div class="em-cells" role="group" :aria-label="row.name">
             <button
               v-for="cell in row.cells"
@@ -147,17 +155,28 @@ function pick(cell: MatrixCell): void {
 }
 .em-row {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-columns: 92px minmax(0, 1fr);
   align-items: start;
   gap: 10px;
 }
 .em-season {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
   padding-top: 5px;
+}
+.em-season-name {
   font-size: var(--fs-sm);
   color: var(--m-text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.em-season-count {
+  font-size: var(--fs-xs);
+  color: var(--m-text-3);
+  white-space: nowrap;
 }
 .em-cells {
   display: flex;
@@ -250,6 +269,12 @@ function pick(cell: MatrixCell): void {
   .em-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;
+  }
+  .em-season {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    padding-top: 0;
   }
   .em-cells {
     flex-wrap: nowrap;

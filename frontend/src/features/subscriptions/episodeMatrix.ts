@@ -17,7 +17,14 @@ export interface MatrixRow {
   season: number
   name: string
   cells: MatrixCell[]
+  /** 这一季已保存的集（有核验过的文件） */
+  saved: number
+  /** 这一季要的集：选了且已经播出（同后端进度的 wanted），还没播出和不在范围的不算 */
+  wanted: number
 }
+
+const SAVED: ReadonlySet<CellState> = new Set(['strm', 'saved', 'strm_failed'])
+const NOT_WANTED: ReadonlySet<CellState> = new Set(['waiting', 'excluded'])
 
 type SelectionLike = Parameters<typeof inSelection>[0]
 
@@ -56,7 +63,13 @@ export function buildMatrix(
       const view = cellState(item ?? undefined, inSelection(selection, season, episode))
       cells.push({ season, episode, ...view, item })
     }
-    return { season, name: seasonName(season, catalog), cells }
+    return {
+      season,
+      name: seasonName(season, catalog),
+      cells,
+      saved: cells.filter((c) => SAVED.has(c.state)).length,
+      wanted: cells.filter((c) => !NOT_WANTED.has(c.state)).length,
+    }
   })
   // 选了、但既没有记录也不知道有几集的季（例如还没读到 TMDB）不画空行
   return rows.filter((row) => row.cells.length > 0)

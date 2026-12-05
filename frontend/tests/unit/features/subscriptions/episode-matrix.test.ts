@@ -62,6 +62,21 @@ describe('季集矩阵的数据', () => {
     expect(rows[0].cells[4].item).toBeNull()
   })
 
+  it('每季的计数同后端的进度：已保存的集 / 选了且已播出的集（还没播出、不在范围的不算）', () => {
+    const rows = buildMatrix(items, selection, catalog)
+    expect(rows.map((r) => [r.saved, r.wanted])).toEqual([
+      [2, 4],
+      [0, 1],
+    ])
+    // 文件核验过、只是 STRM 没生成，也算已保存
+    const failed = buildMatrix(
+      [makeItem({ artifact_state: 'failed' })],
+      { mode: 'explicit', seasons: [1], include_specials: false },
+      [],
+    )
+    expect([failed[0].saved, failed[0].wanted]).toEqual([1, 1])
+  })
+
   it('没读到 TMDB 季列表时只按记录画；没选的季写成一句', () => {
     const rows = buildMatrix(items, selection, [])
     expect(rows[0].cells).toHaveLength(3)
@@ -120,6 +135,29 @@ describe('EpisodeMatrix', () => {
     expect(w.find('[data-test="cell-detail"]').text()).toContain('预计')
     expect(w.find('[data-test="other-seasons"]').text()).toContain('特别篇、第 3 季')
     expect(w.find('[data-test="legend"]').text()).toContain('缺失 2')
+    expect(w.find('[data-season-count="1"]').text()).toBe('已保存 2 / 4')
+    expect(w.find('[data-season-count="2"]').text()).toBe('已保存 0 / 1')
+  })
+
+  it('一季全都还没播出时不写计数', () => {
+    const waiting = [
+      makeItem({
+        season: 3,
+        episode: 1,
+        acquisition_state: 'waiting',
+        file_id: null,
+        artifact_id: null,
+      }),
+    ]
+    const w = mount(EpisodeMatrix, {
+      props: {
+        items: waiting,
+        selection: { mode: 'explicit', seasons: [3], include_specials: false },
+        seasons: [],
+      },
+    })
+    expect(w.find('[data-cell="3-1"]').exists()).toBe(true)
+    expect(w.find('[data-season-count="3"]').exists()).toBe(false)
   })
 
   it('还没有任何记录时说明原因', () => {

@@ -79,6 +79,10 @@ describe('自选来源', () => {
     expect(second.text()).toContain('磁力链接缺少 btih')
     expect(second.text()).toContain('已停用')
     expect(w.find('[data-test="sources-note"]').text()).toContain('同一个磁力只记一条')
+    // 后端：自选链接排在发现渠道前面，核验算总尝试次数，但不占「有效链接」的名额
+    expect(w.find('[data-test="sources-note"]').text()).toContain(
+      '算进「最多尝试」，不占「找到几个有效就停」的名额',
+    )
   })
 
   it('添加：链接必填、提取码不回显；成功后清空并重读；已经有的提示一下', async () => {

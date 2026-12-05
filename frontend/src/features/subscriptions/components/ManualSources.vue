@@ -249,7 +249,7 @@ const rowBusy = (source: ManualSourceView) =>
 <template>
   <div class="ms">
     <p class="ms-note" data-test="sources-note">
-      自己贴的分享链接或磁力，运行时排在搜索结果前面。链接和提取码只在添加时发给后端，之后只显示脱敏后的样子；同一个分享、同一个磁力只记一条。
+      自己贴的分享链接或磁力，运行时排在搜索结果前面；核验时算进「最多尝试」，不占「找到几个有效就停」的名额。链接和提取码只在添加时发给后端，之后只显示脱敏后的样子；同一个分享、同一个磁力只记一条。
     </p>
 
     <UnknownOutcome
