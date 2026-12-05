@@ -190,6 +190,20 @@ def build_result_message(
     return "\n".join(lines), kb
 
 
+def build_unlock_uncertain_message(*, retry_checks_first: bool) -> str:
+    """解锁请求可能已经到了 HDHive、但没拿到确定结果时的回执。"""
+
+    lines = [
+        "⚠️ 解锁结果不确定\n",
+        "解锁请求可能已经到了 HDHive（可能已经扣了积分），但没拿到确定的结果。为了不重复扣分，没有自动重试。",
+    ]
+    if retry_checks_first:
+        lines.append("\n过一两分钟点「返回资源列表」再点这个资源：会先查一次是不是已经解锁，已经解锁的直接给链接，不会再扣分。")
+    else:
+        lines.append("\n请先到 HDHive 网页上看看这个资源是不是已经解锁；没有解锁再回来重试（重试会再发一次解锁请求）。")
+    return "\n".join(lines)
+
+
 def build_115_auto_message(url: str, media_info: dict) -> str:
     title = media_info.get("name", "")
     lines = ["📦 检测到 115 分享链接，自动转存处理中..."]
