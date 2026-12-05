@@ -82,6 +82,16 @@ class SubscriptionStore:
                 (latest, latest, subscription_id),
             )
 
+    async def record_artwork_in(
+        self, tx: SqlTransaction, subscription_id: str, *, poster_path: str | None, backdrop_path: str | None, year: int | None
+    ) -> None:
+        """Store what TMDB returned this round; revision and updated_at stay, so an edit in progress never conflicts with it."""
+        await tx.execute(
+            """UPDATE mw_subscriptions SET poster_path=?,backdrop_path=?,year=?
+               WHERE subscription_id=? AND (poster_path IS NOT ? OR backdrop_path IS NOT ? OR year IS NOT ?)""",
+            (poster_path, backdrop_path, year, subscription_id, poster_path, backdrop_path, year),
+        )
+
     async def compatibility_id(self, identifier: str, owner: str) -> str:
         rows = await self.db.fetchall(
             """SELECT subscription_id FROM mw_subscriptions WHERE subscription_id=? AND owner_key=?

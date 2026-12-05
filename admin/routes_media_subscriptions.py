@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel, Field, PositiveInt, SecretStr, StringConstraints
 
+from admin.media_artwork import with_artwork
 from admin.media_workflows_http import ExpectedRevision, MediaAPIRoute, get_ready_runtime, media_response, request_context, with_event_cursor
 from admin.media_workflows_models import Body, JobView, LivePage, Page, ReceiptView, Revision
 from admin.routes_base import get_admin_user
@@ -44,6 +45,8 @@ class SubscriptionRecommendation(BaseModel):
     poster_path: str | None = None
     backdrop_path: str | None = None
     vote_average: float | None = None
+    poster_url: str | None = Field(None, description="poster_path served as a local /poster_cache/ URL, or the TMDB image URL when the cache is unavailable")
+    backdrop_url: str | None = Field(None, description="backdrop_path, served the same way as poster_url")
 
 
 class SubscriptionRecommendations(BaseModel):
@@ -81,6 +84,15 @@ class SubscriptionView(BaseModel):
     effective_sources: list[str] = Field(default_factory=list)
     excluded_sources: list[dict] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    poster_url: str | None = Field(
+        None, description="Poster: a local /poster_cache/ URL, or the TMDB image URL when the cache is unavailable; null until a run has read TMDB"
+    )
+    backdrop_url: str | None = Field(None, description="Backdrop, served the same way as poster_url")
+    year: int | None = Field(None, description="First air or release year reported by TMDB; null until a run has read TMDB")
+
+
+async def _subscription(request: Request, item: dict) -> SubscriptionView:
+    return SubscriptionView.model_validate((await with_artwork(request, [item]))[0])
 
 
 class CreateResult(BaseModel):
@@ -230,13 +242,13 @@ async def list_subscriptions(
             limit=limit,
         ),
     )
-    return media_response(LivePage[SubscriptionView].model_validate(page))
+    return media_response(LivePage[SubscriptionView].model_validate({**page, "items": await with_artwork(request, page["items"])}))
 
 
 @router.post("/subscriptions", response_model=ApiResponse[CreateResult], status_code=201)
 async def create_subscription(request: Request, user: Admin, key: RequestKey, body: SubscriptionCreate):
     result = await _commands(request).create(_actor(user), body.model_dump(mode="json", exclude_unset=True), key, context=request_context(request, user))
-    return media_response(CreateResult.model_validate(result), 201)
+    return media_response(CreateResult.model_validate({**result, "subscription": await _subscription(request, result["subscription"])}), 201)
 
 
 @router.post("/subscriptions/batch-runs", response_model=ApiResponse[ReceiptView], status_code=202)
@@ -264,7 +276,8 @@ async def discover_subscriptions(
     page: Annotated[int, Query(ge=1, le=500)] = 1,
 ):
     result = await get_ready_runtime(request).catalog.discover(collection, page)
-    return media_response(SubscriptionRecommendations.model_validate(result))
+    items = await with_artwork(request, result["items"], keep_paths=True)
+    return media_response(SubscriptionRecommendations.model_validate({**result, "items": items}))
 
 
 @router.get("/subscriptions/video-extensions", response_model=ApiResponse[list[str]])
@@ -275,7 +288,7 @@ async def subscription_video_extensions(request: Request, user: Admin):
 
 @router.get("/subscriptions/{subscription_id}", response_model=ApiResponse[SubscriptionView])
 async def get_subscription(request: Request, user: Admin, subscription_id: str):
-    return media_response(SubscriptionView.model_validate(await _commands(request).get(_actor(user), subscription_id)))
+    return media_response(await _subscription(request, await _commands(request).get(_actor(user), subscription_id)))
 
 
 @router.patch("/subscriptions/{subscription_id}", response_model=ApiResponse[SubscriptionView])
@@ -288,7 +301,7 @@ async def update_subscription(request: Request, user: Admin, key: RequestKey, su
         key,
         context=request_context(request, user),
     )
-    return media_response(SubscriptionView.model_validate(result))
+    return media_response(await _subscription(request, result))
 
 
 @router.delete("/subscriptions/{subscription_id}", response_model=ApiResponse[SubscriptionView])
@@ -300,7 +313,7 @@ async def archive_subscription(
     expected_revision: ExpectedRevision,
 ):
     result = await _commands(request).archive(_actor(user), subscription_id, expected_revision, key, context=request_context(request, user))
-    return media_response(SubscriptionView.model_validate(result))
+    return media_response(await _subscription(request, result))
 
 
 @router.post("/subscriptions/{subscription_id}/run", response_model=ApiResponse[ReceiptView], status_code=202)
@@ -312,13 +325,13 @@ async def run_subscription(request: Request, user: Admin, key: RequestKey, subsc
 @router.post("/subscriptions/{subscription_id}/pause", response_model=ApiResponse[SubscriptionView])
 async def pause_subscription(request: Request, user: Admin, key: RequestKey, subscription_id: str, body: Revision):
     result = await _commands(request).pause(_actor(user), subscription_id, body.expected_revision, key, context=request_context(request, user))
-    return media_response(SubscriptionView.model_validate(result))
+    return media_response(await _subscription(request, result))
 
 
 @router.post("/subscriptions/{subscription_id}/resume", response_model=ApiResponse[SubscriptionView])
 async def resume_subscription(request: Request, user: Admin, key: RequestKey, subscription_id: str, body: Revision):
     result = await _commands(request).resume(_actor(user), subscription_id, body.expected_revision, key, context=request_context(request, user))
-    return media_response(SubscriptionView.model_validate(result))
+    return media_response(await _subscription(request, result))
 
 
 @router.get("/subscriptions/{subscription_id}/items", response_model=ApiResponse[Page[SubscriptionItemView]])
