@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // features/tasks/components/JobDrawer.vue —— 任务详情抽屉（设计 6.1）
-// 打开时 GET /jobs/{id} 拿完整详情（步骤、回执）；调度台上这个任务的 revision 变大就重读。
+// 打开时 GET /jobs/{id} 拿完整详情（步骤、回执）；调度台上这个任务的 revision 变大、或者它结束
+// 移出调度台时重读，状态变了连事件时间线一起重读。
 // 动作按钮全看后端的 actions；「确认后继续」要填原因；结果未知的动作可以原样重发或标记已核对。
 import { computed, ref, watch } from 'vue'
 import Drawer from '@/components/Drawer.vue'
@@ -55,8 +56,12 @@ async function load(id: string): Promise<void> {
   try {
     const fresh = await net.job(id, own.signal)
     if (controller !== own) return
+    const previous = job.value
     job.value = fresh
     loadError.value = null
+    // 状态变了（事件推来的、或者刚点的动作）：事件时间线从头重读；只是进度变了不重读
+    if (previous?.job_id === fresh.job_id && previous.state !== fresh.state)
+      void resetEvents({ jobId: id, level: level.value })
   } catch (err) {
     if (controller !== own || err instanceof AbortError) return
     loadError.value = err
@@ -105,12 +110,15 @@ watch(
 watch(level, (value) => {
   if (props.jobId) void resetEvents({ jobId: props.jobId, level: value })
 })
-// 事件流把调度台上的这个任务推到了更新的版本：详情跟着重读
+// 事件流把调度台上的这个任务推到了更新的版本：详情跟着重读。完成、已取消的任务不留在调度台上，
+// 等不到更大的版本，所以从调度台上移走时也重读一次（null：不在调度台上）
 watch(
-  () => (props.jobId ? store.findJob(props.jobId)?.revision : undefined),
-  (revision) => {
-    if (props.jobId && job.value && revision !== undefined && revision > job.value.revision)
-      void load(props.jobId)
+  () => (props.jobId ? (store.findJob(props.jobId)?.revision ?? null) : undefined),
+  (revision, previous) => {
+    const id = props.jobId
+    if (!id || !job.value) return
+    const left = revision === null && typeof previous === 'number'
+    if (left || (typeof revision === 'number' && revision > job.value.revision)) void load(id)
   },
 )
 

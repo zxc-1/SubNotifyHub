@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
+import { reactive } from 'vue'
 import type { EventView, JobView } from '@/types/media'
 import { _resetCooldownsForTest, startCooldown } from '@/api/media/cooldown'
 import { writeKey } from '@/features/tasks/writeKeys'
@@ -133,6 +134,49 @@ describe('任务详情抽屉', () => {
     await flushPromises()
     expect(actions.cancel).toHaveBeenCalledWith(job)
     expect(net.job).toHaveBeenCalledTimes(2)
+  })
+
+  it('调度台上的版本变大就重读详情；状态变了才重读事件，只是进度变了不重读', async () => {
+    const board = reactive<Record<string, JobView>>({ j: detail({ revision: 2 }) })
+    actions.findJob.mockImplementation((id: string) => board[id])
+    await open(detail({ revision: 2 }))
+    expect(net.jobEvents).toHaveBeenCalledTimes(1)
+
+    net.job.mockResolvedValue(detail({ revision: 3 }))
+    board.j = detail({ revision: 3 })
+    await flushPromises()
+    expect(net.job).toHaveBeenCalledTimes(2)
+    expect(net.jobEvents).toHaveBeenCalledTimes(1)
+
+    net.job.mockResolvedValue(detail({ revision: 4, state: 'cancel_requested' }))
+    board.j = detail({ revision: 4, state: 'cancel_requested' })
+    await flushPromises()
+    expect(net.job).toHaveBeenCalledTimes(3)
+    expect(net.jobEvents).toHaveBeenCalledTimes(2)
+  })
+
+  it('这个任务结束、移出调度台（完成、已取消不留）：详情重读一次，事件也跟着刷新', async () => {
+    const board = reactive<Record<string, JobView>>({
+      j: detail({ state: 'queued', revision: 2 }),
+    })
+    actions.findJob.mockImplementation((id: string) => board[id])
+    const w = await open(detail({ state: 'queued', revision: 2 }))
+
+    const none = { cancel: false, retry: false, resume: false, reprioritize: false }
+    net.job.mockResolvedValue(detail({ state: 'succeeded', revision: 4, actions: none }))
+    const finished = event({
+      event_id: 2,
+      event_type: 'job.finished',
+      payload: { state: 'succeeded' },
+    })
+    net.jobEvents.mockResolvedValue({ items: [event(), finished], next_cursor: null, total: null })
+    delete board.j
+    await flushPromises()
+
+    expect(net.job).toHaveBeenCalledTimes(2)
+    expect(w.find('.jd-meta').text()).toContain('完成')
+    expect(net.jobEvents).toHaveBeenCalledTimes(2)
+    expect(w.text()).toContain('任务结束：完成')
   })
 
   it('取消要先确认，写明已保存的文件不会删；不确认就不发请求', async () => {
