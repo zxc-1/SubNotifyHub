@@ -167,6 +167,15 @@ describe('resultStages', () => {
     expect(accepted('cancelled')).toMatchObject({ state: 'none', detail: '已取消' })
   })
 
+  it('排队中、等待重试的任务还没开始：保存和 STRM 写「未开始」，不写进行中', () => {
+    for (const state of ['queued', 'waiting_retry']) {
+      const stages = resultStages(job({ state }))
+      const pending = { state: 'pending', detail: '未开始' }
+      expect(stages.find((s) => s.key === 'saved')).toMatchObject(pending)
+      expect(stages.find((s) => s.key === 'strm')).toMatchObject(pending)
+    }
+  })
+
   it('进行中时还没结果的环节显示进行中，结束后没有产出的显示无', () => {
     const running = resultStages(job({ state: 'running' }))
     expect(running.find((s) => s.key === 'saved')?.state).toBe('active')

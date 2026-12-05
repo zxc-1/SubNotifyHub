@@ -129,7 +129,7 @@ export interface ResultStage {
  * 通知失败不影响前四格；Emby 的 sent 只表示刷新请求已确认，不代表已经入库。
  */
 export function resultStages(job: JobView): ResultStage[] {
-  const finished = isTerminal(job.state)
+  const phase = workPhase(job.state)
   const {
     verified_files: saved,
     committed_artifacts: strm,
@@ -147,9 +147,9 @@ export function resultStages(job: JobView): ResultStage[] {
       label: '保存',
       ...(unknown > 0
         ? { state: 'unknown', detail: `${unknown} 项待核实` }
-        : countStage(saved, finished, '个文件')),
+        : countStage(saved, phase, '个文件')),
     },
-    { key: 'strm', label: 'STRM', ...countStage(strm, finished, '个') },
+    { key: 'strm', label: 'STRM', ...countStage(strm, phase, '个') },
     { key: 'refresh', label: '刷新', ...deliveryStage(job.postprocess.emby_refresh, '已请求刷新') },
     { key: 'notify', label: '通知', ...deliveryStage(job.postprocess.notify, '已发送') },
   ]
@@ -165,13 +165,24 @@ function acceptedStage(state: string): StageState {
   return view.lane === 'queued' ? 'pending' : 'none'
 }
 
+/** 任务走到哪了：还在排队（含等待重试）、在跑、已结束 */
+type WorkPhase = 'pending' | 'working' | 'finished'
+
+function workPhase(state: string): WorkPhase {
+  if (isTerminal(state)) return 'finished'
+  return jobState(state).lane === 'queued' ? 'pending' : 'working'
+}
+
 function countStage(
   count: number,
-  finished: boolean,
+  phase: WorkPhase,
   unit: string,
 ): Pick<ResultStage, 'state' | 'detail'> {
   if (count > 0) return { state: 'done', detail: `${count} ${unit}` }
-  return finished ? { state: 'none', detail: '无' } : { state: 'active', detail: '进行中' }
+  if (phase === 'finished') return { state: 'none', detail: '无' }
+  return phase === 'pending'
+    ? { state: 'pending', detail: '未开始' }
+    : { state: 'active', detail: '进行中' }
 }
 
 function deliveryStage(
