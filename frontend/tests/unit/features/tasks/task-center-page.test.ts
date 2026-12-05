@@ -148,15 +148,16 @@ describe('任务中心页面', () => {
     expect(w.find('[data-test="stream-degraded"]').exists()).toBe(true)
   })
 
-  it('需要处理的「重试」直接提交；提示说受理进了队列，带「查看任务」打开详情', async () => {
+  it('需要处理的「重试」直接提交；提示说重新排队，带「查看任务」打开详情', async () => {
     const job = makeJob({ job_id: 'f', state: 'failed', actions: { retry: true } })
     board.attention = [job]
+    // 后端的重试回执 created 恒为 false（改的是原任务，不是新建）
     tasks.retry.mockResolvedValue({
       job_id: 'f',
       state: 'queued',
       revision: 2,
       attempt_no: 2,
-      created: true,
+      created: false,
     })
     net.job.mockResolvedValue(job)
     net.jobEvents.mockResolvedValue({ items: [], next_cursor: null, total: null })
@@ -165,7 +166,7 @@ describe('任务中心页面', () => {
     await flushPromises()
     expect(tasks.retry).toHaveBeenCalledWith(job)
     const [message, opts] = toast.success.mock.calls[0]
-    expect(message).toBe('重试任务：已受理，进了队列')
+    expect(message).toBe('重试任务：已重新排队')
     opts.action.onClick()
     await flushPromises()
     expect(router.currentRoute.value.query.job).toBe('f')

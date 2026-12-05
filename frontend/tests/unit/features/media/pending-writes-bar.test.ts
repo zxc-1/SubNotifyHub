@@ -89,7 +89,8 @@ describe('刷新后的待核对写请求', () => {
 
   it('原样重发用同一个幂等键；收到回执后从列表里去掉，提示带「查看任务」', async () => {
     fetchMock.mockResolvedValueOnce(
-      ok({ job_id: 'job_a', state: 'queued', revision: 4, attempt_no: 2, created: true }, 202),
+      // 后端的重试回执 created 恒为 false（改的是原任务，不是新建）
+      ok({ job_id: 'job_a', state: 'queued', revision: 4, attempt_no: 2, created: false }, 202),
     )
     const { wrapper, router } = await mountBar()
     await wrapper.find('[data-pending="job_a"] [data-action="resend"]').trigger('click')
@@ -98,7 +99,7 @@ describe('刷新后的待核对写请求', () => {
     expect(headers.get('Idempotency-Key')).toBe('job_a')
     expect(pendingWrites.map((p) => p.key)).toEqual(['job_b'])
     const [message, opts] = toast.success.mock.calls[0]
-    expect(message).toBe('重试任务：job_a：已受理，进了队列')
+    expect(message).toBe('重试任务：job_a：已重新排队')
     opts.action.onClick()
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/admin/tasks?job=job_a')
