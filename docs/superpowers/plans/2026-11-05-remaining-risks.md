@@ -106,21 +106,21 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
 
 - **hdhive.com 现在是停放页，HDHive 整个功能用不了**（12-05 发现，用户当天确认换到 re0.me，见下面）：`/login`、`/go-api/…`、资源页都回同一段 114 字节、跳到 `/lander` 的脚本，
   `/lander` 再跳 GoDaddy 的域名出售页（`forsale.godaddy.com/forsale/hdhive.com`）；NS 是 `ns3` / `ns4.afternic.com`，RDAP 记录的最后变更是 2026-09-24。
-  开发环境登录 HDHive 失败。`tg_bot/features/hdhive/constants.py` 把 `HDHIVE_BASE_URL` 写死成 `https://hdhive.com`，生产跑的是同一份代码，
-  按理也一样（没去生产看）：发 HDHive 链接解析不出资源，解锁、签到都会失败。
-- **账号密码会发给现在的域名持有方**：登录页认不出动作 ID 时回退到内置常量，照样把用户名和 base64 的密码 POST 到 `https://hdhive.com/login`。
+  开发环境登录 HDHive 失败。#349 之前的代码在 `tg_bot/features/hdhive/constants.py` 把 `HDHIVE_BASE_URL` 写死成 `https://hdhive.com`，
+  生产现在跑的镜像也是这份代码，按理也一样（没去生产看）：发 HDHive 链接解析不出资源，解锁、签到都会失败。
+- **账号密码会发给现在的域名持有方**（main 上 #349 已改，生产要等部署带它的镜像）：登录页认不出动作 ID 时回退到内置常量，照样把用户名和 base64 的密码 POST 到 `https://hdhive.com/login`。
   停放页不给 token，代码会换指纹重试：12-05 用本机假停放页（回同一段脚本）跑 `_do_login_with_bind_token`，一次登录带账号密码 POST 12～16 次
   （`redirect=/` 12 次，签到走这条；`redirect=/user/dashboard` 16 次）。开了自动签到（`HDHIVE_CHECKIN_ENABLED`，默认关）的，每次签到每个账号都这样发一遍；
   往机器人发 HDHive 链接也会触发登录。
-  建议在生产配置页先关掉 HDHive 自动签到、清掉 HDHive 账号，再到 HDHive 官方站改密码（用户自己轮换）。
-- 12-05 用户确认 HDHive 改名 RE0、换到 `https://re0.me`，换域名和登录保护见 `2026-12-05-hdhive-domain-re0.md`（PR 等用户点名合并，没出镜像）：
+  建议在生产配置页先关掉 HDHive 自动签到、清掉 HDHive 账号，再到 HDHive 官方站改密码（用户自己轮换）；部署带 #349 的镜像之前别把账号填回去。
+- 12-05 用户确认 HDHive 改名 RE0、换到 `https://re0.me`，换域名和登录保护见 `2026-12-05-hdhive-domain-re0.md`（#349，12-05 已合并，d4afa3d0，没出镜像）：
   - 旧 hdhive.com 链接照样认，但一律换成 re0.me 再请求；不是 HDHive 的地址不带登录 Cookie 去请求。
   - 预热拿到的不是 HDHive 登录页（Cloudflare 人机验证、停放页、非 2xx、打不开）就不发账号密码，整次登录直接结束。
   - 地址做成可配置没做，站方再换域名时要改代码出镜像。
 - **re0.me 对机器人开着 Cloudflare 人机验证，HDHive 还是用不了**（12-05 实测）：所有路径对 curl / httpx 都回 403 `cf-mitigated: challenge`。
   浏览器过了验证以后，同一出口 IP、同一 UA，Node 的请求带 `cf_clearance` 能拿到 200，Python httpx 带同样的 Cookie 仍然 403。
   三种做法（等 RE0 放宽或问站方、换能模仿浏览器 TLS 的 HTTP 客户端再拷 `cf_clearance`、服务器上跑无头浏览器过验证）见上面那份文档；
-  12-05 用户选了等站方，代码不为过验证改。站方放宽后部署带这次改动的镜像即可，怎么查放宽了没有也写在那份文档里。
+  12-05 用户选了等站方，代码不为过验证改。站方放宽后部署带 #349 的镜像即可，不用再改代码；怎么查放宽了没有也写在那份文档里。
 
 ### MediaHelp / Forward
 
@@ -196,3 +196,5 @@ main 后来又合了 #320～#333（NSFW 页面、#332 热榜可靠性、#333 Med
   否则所有请求都按 127.0.0.1 算：一个人输错密码大家一起被限流，Emby 的 IP 白名单也对不上。仓库自带的 `docker-compose.yaml`
   是 bridge 网络加端口映射，直连地址不是 127.0.0.1，不受影响。
 - 反向代理前面还有 CDN 的：来源 IP 从右往左跳过可信代理取第一个，要把 CDN 回源的地址段也填进「可信代理 IP」，不然取到的是 CDN 节点的地址。
+- HDHive（#349）：链接、签到、解锁都改走 `https://re0.me`，旧 hdhive.com 链接照样认。re0.me 放宽 Cloudflare 人机验证之前，登录时打开登录页认不出就停下、不发账号密码，
+  会话报错是「被 Cloudflare 人机验证挡住（HTTP 403），没有发登录请求」。站方放宽、改过密码以后，再在配置页填回 HDHive 账号，需要的话再打开自动签到。
