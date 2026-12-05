@@ -11,6 +11,7 @@ from application.usecases.media_workflows import LIBRARY_OWNER
 from domain.media_workflows.errors import MediaWorkflowError
 from domain.media_workflows.models import JobCommand
 from services.media_workflows.jobs.registry import JobOutcome
+from services.media_workflows.jobs.step_labels import maintenance_operation_label
 from services.media_workflows.maintenance_models import MaintenanceDefinition
 from services.media_workflows.stores.events import clean_event_text
 
@@ -53,14 +54,6 @@ def _targets_step(operations: list, attempt_no: int) -> dict:
     if errors:
         step["error_code"] = errors[0]
     return step
-
-
-_OPERATION_NAMES = {"poster": "刷新海报", "recycle": "清空回收站"}
-
-
-def _operation_label(operation: dict) -> str:
-    """任务中心给一个维护操作步骤显示的名字，例如「清空回收站：<账号>」。"""
-    return f"{_OPERATION_NAMES.get(operation['operation'], '维护操作')}：{operation['name']}"
 
 
 def _failure_summary(completed: list, failed: list) -> str:
@@ -293,7 +286,7 @@ class MaintenanceTasks:
         async with self.db.transaction() as tx:
             await self.jobs.assert_fence(tx, execution.claim, for_dispatch=True)
             digest = sha256(json.dumps(operation, sort_keys=True).encode()).hexdigest()
-            await self.jobs.checkpoint_in(tx, execution.claim, key, {"phase": "prepared", "label": _operation_label(operation)})
+            await self.jobs.checkpoint_in(tx, execution.claim, key, {"phase": "prepared", "label": maintenance_operation_label(operation)})
             await self.receipts.prepare_in(tx, key, execution.claim.job_id, key, definition.kind, operation, digest)
         await self.receipts.mark_dispatched(execution.claim, key)
         try:
@@ -305,7 +298,8 @@ class MaintenanceTasks:
                 return None
             await self.receipts.mark_unknown(execution.claim, key, "OPERATION_OUTCOME_UNKNOWN")
             return await self._verified(execution, key, operation, completed)
-        await self.jobs.checkpoint(execution.claim, key, {"token": token, "review_at_ms": _deadline(execution), "label": _operation_label(operation)})
+        label = maintenance_operation_label(operation)
+        await self.jobs.checkpoint(execution.claim, key, {"token": token, "review_at_ms": _deadline(execution), "label": label})
         return await self._verified(execution, key, operation, completed, token=token)
 
     async def _verified(self, execution, key, operation, completed: list, token=None):

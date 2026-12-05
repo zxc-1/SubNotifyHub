@@ -10,7 +10,7 @@ from domain.media_workflows.errors import MediaWorkflowError
 from domain.media_workflows.states import TERMINAL_JOB_STATES
 from services.media_workflows.db import SqlTransaction
 from services.media_workflows.jobs.display import job_display
-from services.media_workflows.jobs.step_labels import step_label
+from services.media_workflows.jobs.step_labels import maintenance_operation_label, step_label
 from services.media_workflows.search.site_links import validated_site_entry
 from services.media_workflows.stores.events import clean_event_text, timestamp
 from services.media_workflows.stores.job_errors import public_error
@@ -18,6 +18,8 @@ from services.media_workflows.stores.job_errors import public_error
 _OPEN_STEPS = frozenset({"pending", "running", "waiting"})
 _UNRESOLVED_RECEIPTS = frozenset({"dispatched", "unknown"})
 _COUNT_KEYS = ("processed", "total", "unit")
+_MAINTENANCE_STEP = "maintenance:"
+_LOOKUP_CHUNK = 500
 
 
 def _history_view(row: Row) -> dict:
@@ -50,11 +52,29 @@ def _shown_processed(processed: int, total: int | None, checkpoint: dict) -> int
     return processed if counted else None
 
 
-def _step_progress(step: Row) -> dict:
+async def _operation_labels_in(tx: SqlTransaction, steps: list[Row]) -> dict[tuple[str, str], str]:
+    """Names for maintenance steps checkpointed before their checkpoints carried a label, from the operation each step's receipt records.
+
+    A maintenance step's key is also its operation receipt's key, so the lookup goes through the receipt primary key.
+    """
+    unnamed = [step["step_key"] for step in steps if step["step_key"].startswith(_MAINTENANCE_STEP) and "label" not in json.loads(step["checkpoint_json"])]
+    labels: dict[tuple[str, str], str] = {}
+    for start in range(0, len(unnamed), _LOOKUP_CHUNK):
+        keys = unnamed[start : start + _LOOKUP_CHUNK]
+        rows = await tx.fetchall(
+            f"SELECT job_id,step_key,intent_json FROM mw_operation_receipts WHERE operation_key IN ({','.join('?' for _ in keys)})", tuple(keys)
+        )
+        for row in rows:
+            if label := maintenance_operation_label(json.loads(row["intent_json"])):
+                labels[row["job_id"], row["step_key"]] = label
+    return labels
+
+
+def _step_progress(step: Row, label: str | None = None) -> dict:
     checkpoint = json.loads(step["checkpoint_json"])
     return {
         "phase": step["step_key"],
-        "label": step_label(step["step_key"], checkpoint),
+        "label": label or step_label(step["step_key"], checkpoint),
         "processed": _shown_processed(step["processed"], step["total"], checkpoint),
         "total": step["total"],
         "unit": _public_result(checkpoint.get("unit")),
@@ -96,8 +116,9 @@ async def job_progress_in(tx: SqlTransaction, job_ids: list[str]) -> dict[str, d
             WHERE latest.position=1""",
         tuple(job_ids),
     )
+    labels = await _operation_labels_in(tx, rows)
     for row in rows:
-        progress[row["job_id"]] = _step_progress(row)
+        progress[row["job_id"]] = _step_progress(row, labels.get((row["job_id"], row["step_key"])))
     return progress
 
 
@@ -121,11 +142,11 @@ def closed_step_state(step_state: str, job_state: str, receipt_states: list[str]
     return "confirmed" if job_state == "succeeded" else "failed"
 
 
-def _step_view(step: Row, job_state: str, receipt_states: list[str]) -> dict:
+def _step_view(step: Row, job_state: str, receipt_states: list[str], label: str | None = None) -> dict:
     checkpoint = json.loads(step["checkpoint_json"])
     return {
         "key": step["step_key"],
-        "label": step_label(step["step_key"], checkpoint),
+        "label": label or step_label(step["step_key"], checkpoint),
         "state": closed_step_state(step["state"], job_state, receipt_states),
         "processed": _shown_processed(step["processed"], step["total"], checkpoint),
         "total": step["total"],
@@ -140,9 +161,10 @@ async def job_detail_in(tx: SqlTransaction, job_id: str, job_state: str) -> dict
     if job_state in TERMINAL_JOB_STATES:
         for row in await tx.fetchall("SELECT step_key,state FROM mw_operation_receipts WHERE job_id=?", (job_id,)):
             receipts.setdefault(row["step_key"], []).append(row["state"])
-    detail: dict = {"steps": [_step_view(step, job_state, receipts.get(step["step_key"], [])) for step in steps]}
+    labels = await _operation_labels_in(tx, steps)
+    detail: dict = {"steps": [_step_view(step, job_state, receipts.get(step["step_key"], []), labels.get((job_id, step["step_key"]))) for step in steps]}
     current_step = max(steps, key=lambda step: (step["updated_at_ms"], step["ordinal"]), default=None)
-    detail["progress"] = _step_progress(current_step) if current_step is not None else None
+    detail["progress"] = _step_progress(current_step, labels.get((job_id, current_step["step_key"]))) if current_step is not None else None
     attempts = await tx.fetchall("SELECT * FROM mw_job_attempts WHERE job_id=? ORDER BY attempt_no", (job_id,))
     detail["attempts"] = [_attempt_view(item) for item in attempts]
     return detail

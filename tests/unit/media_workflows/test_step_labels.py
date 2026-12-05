@@ -2,7 +2,7 @@
 
 import pytest
 
-from services.media_workflows.jobs.step_labels import step_label
+from services.media_workflows.jobs.step_labels import maintenance_operation_label, step_label
 
 
 @pytest.mark.parametrize(
@@ -47,3 +47,12 @@ def test_a_handler_can_name_its_own_step_and_the_name_is_redacted():
     assert step_label("maintenance:job-1:0123abcd", {"label": "打开 https://example.test/a"}) == "打开 [已隐藏]"
     assert step_label("maintenance:job-1:0123abcd", {"label": 7}) == "维护操作"
     assert step_label("maintenance:job-1:0123abcd", {"label": "  "}) == "维护操作"
+
+
+def test_maintenance_operations_are_named_by_what_they_do_and_their_target():
+    assert maintenance_operation_label({"operation": "recycle", "name": "账号一"}) == "清空回收站：账号一"
+    assert maintenance_operation_label({"operation": "poster", "name": "Emby / 电影"}) == "刷新海报：Emby / 电影"
+    assert maintenance_operation_label({"operation": "unknown", "name": "账号一"}) == "维护操作：账号一"
+    assert maintenance_operation_label({"operation": "recycle", "name": "打开 https://example.test/a"}) == "清空回收站：打开 [已隐藏]"
+    for unnamed in ({"operation": "recycle"}, {"operation": "recycle", "name": "  "}, {"operation": "recycle", "name": 7}):
+        assert maintenance_operation_label(unnamed) is None

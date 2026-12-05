@@ -667,6 +667,26 @@ async def test_maintenance_steps_and_progress_are_named_for_people(media_client)
     assert job["progress"]["label"] == labels[job["progress"]["phase"]]
 
 
+async def test_maintenance_steps_recorded_before_labels_existed_are_named_from_their_receipts(media_client):
+    """步骤名字写进 checkpoint 之前跑的维护任务：按操作回执里记的操作补上「清空回收站：<账号>」，详情、进度和列表都不显示「维护操作」。"""
+    client = media_client
+    await _binding(client, "first")
+    await _binding(client, "second")
+    client.runtime.maintenance.adapter = FakeMaintenance()
+    job_id = await _run(client, await _create(client))
+    assert await client.runtime.run_once(client.runtime.jobs.clock())
+    async with client.runtime.db.transaction() as tx:
+        # 旧版本写的 checkpoint 没有 label，其余字段一样
+        await tx.execute("UPDATE mw_job_steps SET checkpoint_json=json_remove(checkpoint_json,'$.label') WHERE job_id=?", (job_id,))
+    job = (await client.get("/api/media/jobs/" + job_id)).json()["data"]
+    labels = {step["key"]: step["label"] for step in job["steps"]}
+    receipts = {row[0]: row[1] for row in await client.runtime.db.fetchall("SELECT step_key,binding_id FROM mw_operation_receipts WHERE job_id=?", (job_id,))}
+    assert labels == {"maintenance_targets": "准备维护目标", **{key: "清空回收站：" + binding for key, binding in receipts.items()}}, labels
+    assert job["progress"]["label"] == labels[job["progress"]["phase"]]
+    listed = (await client.get("/api/media/jobs", params={"view": "history"})).json()["data"]["items"]
+    assert [item["progress"]["label"] for item in listed if item["job_id"] == job_id] == [job["progress"]["label"]]
+
+
 async def test_cancel_requested_while_waiting_for_review_stays_visible_on_the_job(media_client):
     """待人工确认的任务点了取消、核实又没结果时会退回 waiting_review，复核完才取消；
     JobView 带着取消请求时间，界面才能写「已请求取消」。"""

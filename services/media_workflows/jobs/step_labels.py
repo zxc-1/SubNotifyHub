@@ -106,6 +106,20 @@ _PATTERNS: tuple[tuple[re.Pattern[str], _Namer], ...] = (
 )
 
 
+_MAINTENANCE_OPERATIONS = {"poster": "刷新海报", "recycle": "清空回收站"}
+
+
+def maintenance_operation_label(operation: dict) -> str | None:
+    """一个维护操作步骤显示的名字，例如「清空回收站：<账号>」；操作没记名字时返回 None。
+
+    维护任务把它写进步骤的 checkpoint；名字写进 checkpoint 之前跑的任务，视图按操作回执里记的操作补上。
+    """
+    name = operation.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return None
+    return clean_event_text(f"{_MAINTENANCE_OPERATIONS.get(operation.get('operation'), '维护操作')}：{name.strip()}")
+
+
 def step_label(key: str, checkpoint: dict | None = None) -> str:
     """The name a step or progress phase shows: the handler's own label, else the name its key pattern has."""
     own = (checkpoint or {}).get("label")
