@@ -99,6 +99,11 @@ const FIELD_MESSAGES: Record<string, string> = {
   string_pattern_mismatch: '格式不对',
 }
 
+/** 错误码在表里的说法（订阅的上次结果、批量结果的原因也是错误码）；表里没有就是 null */
+export function codeTitle(code: string): string | null {
+  return BY_CODE[code]?.[0] ?? null
+}
+
 export function describeMediaError(err: unknown): MediaErrorView {
   if (err instanceof WriteOutcomeUnknownError) {
     return view({

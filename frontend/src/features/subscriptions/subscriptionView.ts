@@ -1,0 +1,247 @@
+// features/subscriptions/subscriptionView.ts —— 订阅卡片、季集矩阵、自选来源、搜索预览的文案规则
+// 取值都按后端代码里的真实取值写（application/usecases/media_workflows/subscriptions.py、
+// subscription_finalize.py、services/media_workflows/subscriptions/selection.py 等），没见过的值原样显示。
+import { codeTitle } from '@/api/media/errors'
+import type { Tone } from '@/features/media/jobPresentation'
+import { until } from '@/features/tasks/taskView'
+import type {
+  BatchRunItem,
+  ManualSourceView,
+  SearchCandidate,
+  SubscriptionItemView,
+  SubscriptionView,
+} from '@/types/media'
+
+export interface Labeled {
+  label: string
+  tone: Tone
+}
+
+export function subscriptionTitle(sub: Pick<SubscriptionView, 'display_name' | 'title'>): string {
+  return sub.display_name?.trim() || sub.title
+}
+
+/** 卡片上的状态。自动暂停的完结剧（pause_when_complete）写已完成，比「已暂停」更有用 */
+export function subscriptionStatus(
+  sub: Pick<SubscriptionView, 'lifecycle' | 'completion'>,
+): Labeled {
+  if (sub.lifecycle === 'archived') return { label: '已归档', tone: 'neutral' }
+  if (sub.completion === 'complete') return { label: '已完成', tone: 'success' }
+  if (sub.lifecycle === 'paused') return { label: '已暂停', tone: 'warning' }
+  return { label: '启用中', tone: 'info' }
+}
+
+export interface ProgressView {
+  verified: number
+  /** 想要的集数；后端不知道总集数时是 null */
+  wanted: number | null
+  strm: number
+  unknown: number
+  /** 0～1；总集数未知时为 null，不画假的百分比 */
+  ratio: number | null
+  text: string
+}
+
+export function progressView(sub: Pick<SubscriptionView, 'progress' | 'media_type'>): ProgressView {
+  const count = (key: string) => {
+    const value = sub.progress[key]
+    return typeof value === 'number' ? value : 0
+  }
+  const verified = count('verified')
+  const wanted = typeof sub.progress.wanted === 'number' ? sub.progress.wanted : null
+  const base = { verified, wanted, strm: count('strm_committed'), unknown: count('unknown') }
+  const ratio = wanted && wanted > 0 ? Math.min(1, verified / wanted) : wanted === 0 ? 1 : null
+  if (sub.media_type === 'movie') {
+    return { ...base, ratio, text: verified > 0 ? '已保存' : '还没保存' }
+  }
+  const text = wanted === null ? `已保存 ${verified} 集 · 总集数未知` : `${verified} / ${wanted} 集`
+  return { ...base, ratio, text }
+}
+
+/** 上次结果：订阅运行的 outcome（subscription_finalize.py 等），没有时后端给的是最近一次的错误码 */
+const OUTCOMES: Record<string, string> = {
+  complete: '已追齐',
+  updated: '有更新',
+  no_update: '没有更新',
+  search_incomplete: '搜索不完整',
+  organization_review_required: '整理待确认',
+  strm_analysis_review_required: 'STRM 待确认',
+  unlock_unknown: '解锁结果待核实',
+  already_verified: '已经有了',
+  success: '成功',
+  cancelled: '已取消',
+  failed: '失败',
+}
+
+export function outcomeLabel(outcome: string | null | undefined): string | null {
+  if (!outcome) return null
+  return OUTCOMES[outcome] ?? codeTitle(outcome) ?? outcome
+}
+
+/** 订阅是从哪建的（created_origin，取值同任务来源：sql/001_core.sql 的 CHECK） */
+const ORIGIN_BADGES: Record<string, string> = {
+  admin_api: '手动',
+  tg: 'TG',
+  forward: 'Forward',
+  rex: 'Rex',
+  hotlist: '来自榜单',
+  import: '导入',
+  scheduler: '定时',
+  system: '系统',
+}
+
+export function originBadge(origin: string): string {
+  return ORIGIN_BADGES[origin] ?? origin
+}
+
+export function nextRunText(
+  sub: Pick<SubscriptionView, 'schedule' | 'next_run_at'>,
+  now: number,
+): string {
+  if (sub.schedule.enabled !== true) return '定时未开启'
+  const next = Date.parse(sub.next_run_at ?? '')
+  return Number.isFinite(next) ? until(next, now) : '还没排上'
+}
+
+interface EpisodeRange {
+  min_episode?: number | null
+  max_episode?: number | null
+  exclude_episodes?: number[]
+}
+
+interface Selection {
+  mode?: unknown
+  seasons?: unknown
+  include_specials?: unknown
+  episode_ranges?: unknown
+}
+
+/**
+ * 这一集在不在订阅的选集范围里，规则同后端 normalize_selection：all 是全部季（特别篇看 include_specials），
+ * explicit 只算列出的季；每季可以有起止集（含端点）和排除集，排除优先。
+ */
+export function inSelection(selection: Selection, season: number, episode: number): boolean {
+  const seasons = Array.isArray(selection.seasons) ? selection.seasons : []
+  if (selection.mode === 'explicit') {
+    if (!seasons.includes(season)) return false
+  } else if (season === 0 && selection.include_specials !== true) {
+    return false
+  }
+  const ranges = isRecord(selection.episode_ranges) ? selection.episode_ranges : {}
+  const range = ranges[String(season)] as EpisodeRange | undefined
+  if (!range) return true
+  if (range.exclude_episodes?.includes(episode)) return false
+  if (typeof range.min_episode === 'number' && episode < range.min_episode) return false
+  if (typeof range.max_episode === 'number' && episode > range.max_episode) return false
+  return true
+}
+
+export type CellState =
+  | 'strm'
+  | 'saved'
+  | 'strm_failed'
+  | 'unknown'
+  | 'waiting'
+  | 'missing'
+  | 'excluded'
+
+const CELL_LABELS: Record<CellState, string> = {
+  strm: '已有 STRM',
+  saved: '已保存',
+  strm_failed: 'STRM 没生成',
+  unknown: '待核实',
+  waiting: '转存中',
+  missing: '缺失',
+  excluded: '不在选集范围',
+}
+
+/** 季集矩阵的一格。后端只返回有记录的集，没有记录又在范围内的算缺失 */
+export function cellState(
+  item: SubscriptionItemView | undefined,
+  selected: boolean,
+): { state: CellState; label: string } {
+  const state = cellOf(item, selected)
+  return { state, label: CELL_LABELS[state] }
+}
+
+function cellOf(item: SubscriptionItemView | undefined, selected: boolean): CellState {
+  if (!item) return selected ? 'missing' : 'excluded'
+  if (item.acquisition_state === 'verified') {
+    if (item.artifact_state === 'committed') return 'strm'
+    return item.artifact_state === 'failed' ? 'strm_failed' : 'saved'
+  }
+  if (item.acquisition_state === 'unknown') return 'unknown'
+  if (item.acquisition_state === 'waiting') return 'waiting'
+  return selected ? 'missing' : 'excluded'
+}
+
+const VALIDATION: Record<string, Labeled> = {
+  valid: { label: '有效', tone: 'success' },
+  invalid: { label: '失效', tone: 'danger' },
+  transient: { label: '暂时访问不了', tone: 'warning' },
+  unchecked: { label: '还没核验', tone: 'neutral' },
+}
+
+/** 核验原因（application/usecases/media_workflows/search.py）；有说法的用说法 */
+const SOURCE_REASONS: Record<string, string> = {
+  SHARE_EMPTY: '分享里没有文件',
+  MAGNET_BTIH_REQUIRED: '磁力链接缺少 btih',
+  RESOURCE_LINK_UNSUPPORTED: '不支持这种链接',
+}
+
+export function sourceValidation(
+  source: Pick<ManualSourceView, 'validation_state' | 'reason'>,
+): Labeled & { reason: string | null } {
+  const state = source.validation_state ?? 'unchecked'
+  const view = VALIDATION[state] ?? { label: state, tone: 'neutral' }
+  return { ...view, reason: reasonText(source.reason) }
+}
+
+const DECISIONS: Record<SearchCandidate['decision'], Labeled> = {
+  accepted: { label: '采用', tone: 'success' },
+  rejected: { label: '不用', tone: 'neutral' },
+  review: { label: '待确认', tone: 'warning' },
+  unavailable: { label: '不可用', tone: 'danger' },
+}
+
+export function candidateDecision(decision: SearchCandidate['decision']): Labeled {
+  return DECISIONS[decision] ?? { label: decision, tone: 'neutral' }
+}
+
+/** 搜索来源（services/media_workflows/config.py 的 SourceId） */
+const SEARCH_SOURCES: Record<string, string> = {
+  tg_public: 'TG 公开频道',
+  tg_private: 'TG 私有频道',
+  pansou: '盘搜',
+  re0: 'HDHive',
+  dian115: '点 115',
+  crawler: '采集库',
+  manual: '自选链接',
+}
+
+export function searchSourceLabel(id: string): string {
+  return SEARCH_SOURCES[id] ?? id
+}
+
+const BATCH_RUN: Record<string, Labeled> = {
+  created: { label: '已新建一轮', tone: 'success' },
+  reused: { label: '复用进行中的一轮', tone: 'info' },
+  skipped: { label: '跳过', tone: 'neutral' },
+  failed: { label: '失败', tone: 'danger' },
+}
+
+export function batchRunItemView(item: BatchRunItem): Labeled & { reason: string | null } {
+  const view = item.status
+    ? (BATCH_RUN[item.status] ?? { label: item.status, tone: 'neutral' })
+    : null
+  return { ...(view ?? { label: '处理中', tone: 'info' }), reason: reasonText(item.reason) }
+}
+
+function reasonText(code: string | null | undefined): string | null {
+  if (!code) return null
+  return SOURCE_REASONS[code] ?? codeTitle(code) ?? code
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
