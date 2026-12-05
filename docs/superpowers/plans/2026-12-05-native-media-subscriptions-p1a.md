@@ -4,6 +4,7 @@
 - 设计：`docs/superpowers/specs/2026-12-04-native-media-frontend-design.md` 第 6.2、7、8、9 节。
 - 分支 `feat/native-media-subscriptions-p1a`，工作树 `.worktrees/native-media-subscriptions`，叠在 P0（#337，`feat/native-media-frontend-p0` b0e7e186）上。#337 合进 main 以后，用 `git rebase --onto origin/main b0e7e186` 挪到 main 上。
 - 用户 12-05 同意先叠在 #337 上做，不等后端合并。合并顺序 #344 → #337 → 本 PR，每个都要用户点名。
+- 12-06 #344、#337 已合进 main（5fd9b159、d87621ae），本分支按上面的命令挪到 main 上，PR 的 base 是 main；本 PR 合并仍要用户点名。
 
 ## 约定
 
@@ -12,7 +13,7 @@
 - 只格式化本 PR 新建的文件和 origin/main 上本来就干净的文件（P0 记过的 6 个脏文件不动）。
 - 取值表（状态、来源、单位、原因码）先在 Codex 工作树 `git grep` 后端的取值来源，夹具用后端真实取值（P0 第二轮联调的教训）。
 - 合同 SHA-256 前缀 735c7399（12-05 15:23 从后端 20b54cee 导出核对过）。后端改了订阅接口就重导、重生成类型。
-- 12-06 在后端 3663f801 重导是 4a7d98d3，和 735c7399 只差 `WorkerHealth.capacity`、`JobView.cancel_requested_at`，订阅接口没变；重生成类型留给 #337。
+- 12-06 在后端 3663f801 重导是 4a7d98d3，和 735c7399 只差 `WorkerHealth.capacity`、`JobView.cancel_requested_at`，订阅接口没变；#337 合并前已按 4a7d98d3 重生成类型（dcf19a77），挪到 main 后 typecheck 通过。
 
 ## 接口（来自合同，12-05 核对）
 
@@ -91,12 +92,13 @@
 | T16 | 6dec5795 | 截图自查：编辑页吸底保存条的 background 拿渐变当渐变色标，整条作废，手机上字和按钮压在表单上；e2e 1 条先失败（底色、模糊都没有） | 1 通过 |
 | T16 | 08ada776 | 截图自查：候选头上的不用原因和下面「质量：」重复；1 条先失败；变异 2 条全失败 | 8 通过 |
 | T16 | 62f1ba0c | 临时库联调：没配 TMDB 时搜索回 502 `UPSTREAM_ERROR`，抽屉写成「没搜到」；1 条先失败；变异 2 条全失败 | 7 通过 |
+| — | 6cf12d16 | 挪到 main 后跑仓库级 `tests/contract`：`test_frontend_no_scattered_fetch` 按子串查 `fetch(`，订阅 store 的 `queueRefetch(` 等命中，1 条失败；同 #337 改名 | 这条通过，`tests/contract` 4546 通过；订阅单测 186 通过 |
 
 ## T16 验证
 
 - 截图自查：夹具造已配置状态，桌面 1440×900、手机 390×844 各截列表、详情、自选来源、搜索预览、编辑（另加一张视口截图看吸底保存条）、新建两步、重找对话框。查出的 5 处见上表 T16 行。夹具自己的错（编造的原因码 `QUALITY_BELOW_MINIMUM`、来源写成 `telegram`、能力表没开搜索来源）只改了截图脚本，后端真实取值是 `QUALITY_RESOLUTION_BELOW_MINIMUM`（`domain/media_workflows/policies.py`）和 `tg`。整页截图里顶栏和吸底保存条画在页面中间，是整页截图的假象，视口截图正常。
 - 临时库真后端（后端 3663f801，18051 / 5183，没有任何凭据）：空列表、新建抽屉搜索和热门（没配 TMDB，都回 502 `UPSTREAM_ERROR`）、运行全部的确认、不存在的订阅都正常；只有「没搜到」文案不对（62f1ba0c）。已配置状态只能看夹具，等 B12。
-- 门禁：`pnpm lint` 0、`pnpm typecheck` 0、`pnpm test:unit` 215 个文件 2366 通过、`pnpm build` 通过、全量 e2e 108 通过（chromium + mobile-chrome）。
+- 门禁（挪到 main d87621ae 之后重跑）：`pnpm lint` 0、`pnpm typecheck` 0、`pnpm test:unit` 215 个文件 2376 通过、`pnpm build` 通过、全量 e2e 108 通过（chromium + mobile-chrome）、`tests/contract` 4546 通过。
 
 ## 控件矩阵核对
 
