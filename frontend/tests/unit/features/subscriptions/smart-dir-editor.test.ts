@@ -198,6 +198,16 @@ describe('TMDB 智能目录：编辑一条', () => {
     expect(input(w, 'path').attributes('disabled')).toBeDefined()
   })
 
+  it('保存出去以后列表里有了这条：抽屉关上前不闪「同名」的错', async () => {
+    const w = await open(null)
+    await input(w, 'name').setValue('动漫')
+    await input(w, 'path').setValue('动漫')
+    await w.find('[data-action="save-rule"]').trigger('click')
+    expect(saved(w)).toHaveLength(1)
+    await w.setProps({ entries: [...ENTRIES, saved(w)![0][0]] })
+    expect(w.text()).not.toContain('已经有同名的规则')
+  })
+
   it('关了再打开换一条：草稿按新的规则重来', async () => {
     const w = await open(ENTRIES[0])
     await input(w, 'path').setValue('改了')

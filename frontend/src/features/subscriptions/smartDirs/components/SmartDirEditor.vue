@@ -100,6 +100,8 @@ async function save(): Promise<void> {
     form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
     return
   }
+  // 交出去时草稿是对的；保存成功后列表里多了这条，抽屉关上的过程中不要按新列表报「同名」
+  submitted.value = false
   emit('save', { name: draft.value.name.trim(), dir: output.value })
 }
 
