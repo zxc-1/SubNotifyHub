@@ -4,14 +4,7 @@
 // 前端不自己算，免得和后端的解析规则不一致。
 import { computed, ref, watch } from 'vue'
 import { formatDateTime } from '@/utils/format'
-
-const PRESETS = [
-  { value: '0 * * * *', label: '每小时' },
-  { value: '0 */6 * * *', label: '每 6 小时' },
-  { value: '0 */12 * * *', label: '每 12 小时' },
-  { value: '0 3 * * *', label: '每天 3:00' },
-  { value: '0 20 * * *', label: '每天 20:00' },
-]
+import { CRON_PRESETS as PRESETS } from '../cron'
 const CUSTOM = 'custom'
 
 const props = withDefaults(
