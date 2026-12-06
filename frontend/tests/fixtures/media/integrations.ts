@@ -1,6 +1,7 @@
 // tests/fixtures/media/integrations.ts —— 集成总线原生卡片（P2b）的测试夹具
 // 取值照后端：application/usecases/media_workflows/emby_servers.py（DEFAULT_POLICY）、
 // services/media_workflows/search/re0_account.py（_Account 的默认值）、
+// integrations/hdhive/openapi.py（authorization_url 的格式，state 在查询串里）、
 // application/usecases/media_workflows/config_tools.py（notification_status）。
 import type {
   CloudAccountUsageView,
@@ -90,7 +91,7 @@ export function makeRe0Authorization(overrides: Partial<Re0Authorization> = {}):
     challenge_id: 're0ch_0f1e2d3c4b5a',
     challenge_revision: 1,
     authorization_url:
-      'https://re0.me/oauth/authorize?response_type=code&client_id=snh-app&redirect_uri=https%3A%2F%2Fexample.test%2Fcallback&state=st-123',
+      'https://re0.me/openapi/authorize?client_id=snh-app&redirect_uri=https%3A%2F%2Fexample.test%2Fcallback&scope=query+unlock+vip+meta&state=st-123',
     expires_at: '2026-12-06T10:10:00Z',
     ...overrides,
   }

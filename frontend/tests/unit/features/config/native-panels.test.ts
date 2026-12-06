@@ -11,7 +11,11 @@ import HdhivePanel from '@/features/config/components/panels/HdhivePanel.vue'
 import NotifierPanel from '@/features/config/components/panels/NotifierPanel.vue'
 import RapidPanel from '@/features/config/components/panels/RapidPanel.vue'
 import { makeCapabilities, makeHealth } from '../../../fixtures/media/jobs'
-import { makeEmbyServer, makeNotificationStatus } from '../../../fixtures/media/integrations'
+import {
+  makeEmbyServer,
+  makeNotificationStatus,
+  makeRe0Account,
+} from '../../../fixtures/media/integrations'
 import { makeConfigView } from '../../../fixtures/media/settings'
 import { makeCloudAccount } from '../../../fixtures/media/subscriptions'
 import { fail, ok, routeFetch, type Handler } from './native-fetch'
@@ -31,6 +35,7 @@ const NATIVE: Record<string, Handler> = {
   'GET /api/media/config-tools/notifications/status': () => ok(makeNotificationStatus()),
   'GET /api/media/config': () => ok(makeConfigView()),
   'GET /api/media/search/sources': () => ok({ items: [], next_cursor: null, total: 0 }),
+  'GET /api/media/search/re0/account': () => ok(makeRe0Account()),
   'GET /api/media/cloud-accounts': () =>
     ok([
       makeCloudAccount(),
@@ -95,5 +100,25 @@ describe('网盘账号卡片放在哪', () => {
       'bquark',
     ])
     expect(rapid.w.get('.native-card h3').text()).toBe('原生媒体用的夸克、UC、天翼账号')
+  })
+})
+
+describe('HDHive 面板的资源搜索', () => {
+  it('搜索方式和官方接口授权两张卡片，写明和签到账号是两回事，共用一次配置读取', async () => {
+    const { w, calls } = mountPanel(HdhivePanel, NATIVE)
+    await flushPromises()
+    const section = w.get('[data-role="re0-native"]')
+    expect(section.findAll('.native-card h3').map((h) => h.text())).toEqual([
+      '原生订阅搜 HDHive',
+      'HDHive 官方接口授权',
+    ])
+    expect(section.text()).toContain('和上面的签到账号是两回事')
+    expect(calls.filter((c) => c.path === '/api/media/config')).toHaveLength(1)
+  })
+
+  it('原生后端不可用时不读授权状态', async () => {
+    const { calls } = mountPanel(HdhivePanel, NOT_DEPLOYED)
+    await flushPromises()
+    expect(calls.some((c) => c.path.startsWith('/api/media/search/'))).toBe(false)
   })
 })
