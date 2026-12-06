@@ -4,6 +4,7 @@
 // 来源多一个「不搜索」，秒传是「开 / 关」。文件格式和大小的控件在 FileFilterFields（订阅设置也用）。
 import { computed } from 'vue'
 import ByteSize from '@/features/media/components/ByteSize.vue'
+import OptionalNumber from '@/features/media/components/OptionalNumber.vue'
 import OrderedToggleList from '@/features/media/components/OrderedToggleList.vue'
 import type { SubscriptionPolicy } from '@/types/media'
 import {
@@ -50,18 +51,11 @@ function onKeywords(words: string[]): void {
   update({ keywords: { ...d.value.keywords, value: words } })
 }
 
-function readNumber(event: Event): number | null {
-  const text = (event.target as HTMLInputElement).value.trim()
-  if (!text) return null
-  const n = Number(text)
-  return Number.isFinite(n) ? n : Number.NaN
-}
-
 function setValidation(
   key: 'max_attempted' | 'max_valid_discovered' | 'interval_seconds',
-  event: Event,
+  value: number | null,
 ): void {
-  update({ validation: { ...d.value.validation, [key]: readNumber(event) } })
+  update({ validation: { ...d.value.validation, [key]: value } })
 }
 </script>
 
@@ -169,40 +163,35 @@ function setValidation(
       <div class="pg-row">
         <label class="pg-num">
           最多尝试
-          <input
-            class="m-input m-num"
-            inputmode="numeric"
+          <OptionalNumber
             data-field="max_attempted"
-            :value="d.validation.max_attempted ?? ''"
+            :model-value="d.validation.max_attempted"
             :disabled="disabled"
             placeholder="按全局"
-            @input="setValidation('max_attempted', $event)"
+            @update:model-value="setValidation('max_attempted', $event)"
           />
           个
         </label>
         <label class="pg-num">
           找到
-          <input
-            class="m-input m-num"
-            inputmode="numeric"
+          <OptionalNumber
             data-field="max_valid_discovered"
-            :value="d.validation.max_valid_discovered ?? ''"
+            :model-value="d.validation.max_valid_discovered"
             :disabled="disabled"
             placeholder="按全局"
-            @input="setValidation('max_valid_discovered', $event)"
+            @update:model-value="setValidation('max_valid_discovered', $event)"
           />
           个有效就停
         </label>
         <label class="pg-num">
           间隔
-          <input
-            class="m-input m-num"
-            inputmode="decimal"
+          <OptionalNumber
             data-field="interval_seconds"
-            :value="d.validation.interval_seconds ?? ''"
+            :model-value="d.validation.interval_seconds"
+            inputmode="decimal"
             :disabled="disabled"
             placeholder="按全局"
-            @input="setValidation('interval_seconds', $event)"
+            @update:model-value="setValidation('interval_seconds', $event)"
           />
           秒
         </label>
