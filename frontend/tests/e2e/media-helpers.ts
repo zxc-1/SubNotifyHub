@@ -1,6 +1,7 @@
 import type { Page, Route } from '@playwright/test'
 import type { ConfigView, DeliveryView, JobView } from '../../src/types/media'
 import { makeCapabilities, makeHealth, makeRapidTask, makeSummary } from '../fixtures/media/jobs'
+import { makeReference } from '../fixtures/media/organization'
 
 // 原生媒体后端（/api/media/**）的 e2e 假后端：按状态和 view 过滤任务，记下所有写请求，
 // 事件流每次连接把排着的帧一次发完。在 authAndMock 之后调用（后注册的路由优先）。
@@ -17,6 +18,10 @@ export interface NativeMediaMock {
   jobs: Map<string, JobView>
   deliveries: DeliveryView[]
   config: ConfigView
+  /** 下一次 PATCH /config 成功时带回的来源提醒（warnings[]） */
+  configWarnings: Array<{ source: string; code: string }>
+  /** TMDB 智能目录（legacy-rules）；版本号和 config 共用 */
+  smartDirs: Record<string, unknown>
   writes: RecordedWrite[]
   /** 下一次事件流连接要发的帧（发完清空） */
   events: string[]
@@ -30,6 +35,46 @@ const EVENT_CURSOR = 100
 export function sseFrame(id: number, type: string, data: Record<string, unknown>): string {
   const payload = { event_id: id, event_type: type, created_at: new Date().toISOString(), ...data }
   return `id: ${id}\nevent: ${type}\ndata: ${JSON.stringify(payload)}\n\n`
+}
+
+/** 和后端 stores/config.py 的 _merge 一样：字典逐键合并，列表和账号覆盖表整个替换 */
+function mergeConfig(
+  current: unknown,
+  patch: Record<string, unknown>,
+  path: string[] = [],
+): unknown {
+  const merged: Record<string, unknown> = { ...(current as Record<string, unknown>) }
+  const isDict = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
+  for (const [key, value] of Object.entries(patch)) {
+    const where = path.join('.')
+    const replace =
+      (where === 'subscription_defaults.cleanup' &&
+        ['accounts', 'upgrade_accounts'].includes(key)) ||
+      (where === 'strm' && key === 'url_parameters')
+    merged[key] =
+      !replace && isDict(merged[key]) && isDict(value)
+        ? mergeConfig(merged[key], value, [...path, key])
+        : value
+  }
+  return merged
+}
+
+/** 智能目录用的 TMDB 字典 */
+const DICTIONARIES: Record<string, Array<{ value: string | number; label: string }>> = {
+  'movie-genres': [
+    { value: 16, label: '动画' },
+    { value: 99, label: '纪录' },
+  ],
+  'tv-genres': [
+    { value: 16, label: '动画' },
+    { value: 99, label: '纪录' },
+  ],
+  countries: [
+    { value: 'JP', label: '日本' },
+    { value: 'KR', label: '韩国' },
+  ],
+  languages: [{ value: 'ja', label: '日语' }],
 }
 
 export function defaultConfig(revision = 7): ConfigView {
@@ -72,6 +117,8 @@ export async function mockNativeMedia(
     jobs: new Map((init.jobs ?? []).map((job) => [job.job_id, job])),
     deliveries: init.deliveries ?? [],
     config: defaultConfig(),
+    configWarnings: [],
+    smartDirs: {},
     writes: [],
     events: [],
   }
@@ -108,6 +155,12 @@ export async function mockNativeMedia(
     if (path === '/capabilities') return reply(route, makeCapabilities())
     if (path === '/health') return reply(route, health)
     if (path === '/config') return reply(route, mock.config)
+    if (path === '/organization/legacy-rules') {
+      return reply(route, { revision: mock.config.revision, tmdbDirectoryConfig: mock.smartDirs })
+    }
+    if (path === '/organization/reference') return reply(route, makeReference())
+    const dictionary = path.match(/^\/organization\/reference\/([a-z-]+)$/)
+    if (dictionary) return reply(route, { items: DICTIONARIES[dictionary[1]] ?? [] })
     if (path === '/events') {
       const body = mock.events.length > 0 ? mock.events.join('') : ': keepalive\n\n'
       mock.events = []
@@ -166,14 +219,45 @@ export async function mockNativeMedia(
         202,
       )
     }
+    // 全局配置和智能目录共用版本号：对不上回 409，和后端一样
+    const expected = (write.body as { expected_revision?: number } | null)?.expected_revision
+    const stale = () =>
+      reply(
+        route,
+        {
+          code: 'REVISION_CONFLICT',
+          message: '配置版本已变化',
+          details: { current_revision: mock.config.revision },
+        },
+        409,
+      )
     if (write.path === '/config') {
+      if (expected !== mock.config.revision) return stale()
       const patch = (write.body as { patch: Record<string, unknown> }).patch
       mock.config = {
         ...mock.config,
         revision: mock.config.revision + 1,
-        values: { ...mock.config.values, ...patch } as ConfigView['values'],
+        values: mergeConfig(mock.config.values, patch) as ConfigView['values'],
       }
-      return reply(route, mock.config)
+      const warnings = mock.configWarnings
+      mock.configWarnings = []
+      return reply(route, { ...mock.config, warnings })
+    }
+    if (write.method === 'PUT' && write.path === '/organization/legacy-rules') {
+      if (expected !== mock.config.revision) return stale()
+      const body = write.body as { tmdbDirectoryConfig: Record<string, unknown> }
+      mock.smartDirs = body.tmdbDirectoryConfig
+      mock.config = { ...mock.config, revision: mock.config.revision + 1 }
+      return reply(route, {
+        revision: mock.config.revision,
+        organization: {},
+        report: {
+          format: 'mediahelp_tmdb_directory',
+          rules: Object.keys(mock.smartDirs).length,
+          converted_fields: [],
+          warnings: [],
+        },
+      })
     }
     if (write.path === '/queue') {
       const body = write.body as { paused?: boolean; scheduler_paused?: boolean }
