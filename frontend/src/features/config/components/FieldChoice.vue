@@ -3,6 +3,8 @@
 // 默认：选项 ≤4 是等宽分段、选中块滑动；更多时换成可换行的选项块。variant="chips" 是一排胶囊。
 // 下方的说明跟着当前选中项变（option.desc），没有时用 hint。
 // 当前值不在选项里时原样显示为一个额外选项，不改写数据。
+// 给了 modelValue 时是 v-model 用法（原生卡片的草稿）：按它显示，选了只发 update:modelValue，
+// 不写配置页的 .env 改动（不进底部保存条）。
 
 import { computed, ref } from 'vue'
 import { useConfigStore } from '../store'
@@ -28,18 +30,22 @@ interface Props {
   disabled?: boolean
   wide?: boolean
   variant?: 'segmented' | 'chips'
+  modelValue?: string
 }
 const props = withDefaults(defineProps<Props>(), {
   fallback: '',
   unknownHint: '',
   variant: 'segmented',
+  modelValue: undefined,
 })
+const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const store = useConfigStore()
 const chips = computed(() => props.variant === 'chips')
 const groupRef = ref<HTMLElement | null>(null)
 
 const value = computed<string>(() => {
+  if (props.modelValue !== undefined) return props.modelValue
   const raw = store.current[props.id]
   const v = raw == null ? '' : String(raw).trim()
   return v === '' ? props.fallback : v
@@ -62,7 +68,8 @@ const rowDesc = computed(() => items.value[activeIndex.value]?.desc || props.hin
 
 function pick(v: string): void {
   if (props.disabled || v === value.value) return
-  store.setField(props.id, v)
+  if (props.modelValue !== undefined) emit('update:modelValue', v)
+  else store.setField(props.id, v)
 }
 
 function onKeydown(e: KeyboardEvent): void {
