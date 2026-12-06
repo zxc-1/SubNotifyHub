@@ -120,6 +120,16 @@ def _season_number(parent: str) -> int | None:
     return _CHINESE_DIGITS.index(number)
 
 
+def season_folder_number(name: str) -> int | None:
+    """The season a folder name such as "Season 1" or "第二季" stands for, or None."""
+    return _season_number(name)
+
+
+def tmdb_tags(text: str) -> tuple[int, ...]:
+    """The non-zero TMDB ids tagged in a name, such as {tmdb-123}."""
+    return tuple(sorted({int(tag[1]) for tag in _TMDB.finditer(unicodedata.normalize("NFKC", text)) if int(tag[1])}))
+
+
 def _title_from(value: str, bounds: list[int]) -> str:
     title = re.sub(r"[._]+", " ", value[: min(bounds, default=len(value))])
     return re.sub(r"\s+", " ", title).strip(" []{}()_-.")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from sqlite3 import Row
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -13,6 +14,7 @@ from domain.media_workflows.library import CloudEntry, DirectoryPage
 from domain.media_workflows.models import JobClaim
 from integrations.media_workflows.credentials import CREDENTIAL_SOURCE, assert_same_principal
 from services.media_workflows.db import Db, SqlTransaction
+from services.media_workflows.library.scan_scope import ScanFilter, name_key
 from services.media_workflows.stores.jobs import JobStore
 
 _UNSTABLE = "SCAN_DIRECTORY_UNSTABLE"
@@ -160,9 +162,12 @@ class LibraryStore:
             raise MediaWorkflowError("STAGING_OWNERSHIP_UNPROVEN", "缺少已确认的 115 暂存目录归属")
         return row["parent_id"]
 
-    async def begin_scan(self, claim: JobClaim, binding_id: str, root_id: str, recursive: bool) -> str:
+    async def begin_scan(self, claim: JobClaim, binding_id: str, root_id: str, recursive: bool, selection: ScanFilter | None = None) -> str:
+        if selection is not None and recursive:
+            raise MediaWorkflowError("VALIDATION_ERROR", "按目录筛选的扫描不能同时递归整个目录")
         snapshot_id = scan_snapshot_id(claim)
-        scope = _json({"root_id": root_id, "recursive": recursive, "filters": {}, "rules_version": 1})
+        filters = selection.as_filters() if selection is not None else {}
+        scope = _json({"root_id": root_id, "recursive": recursive, "filters": filters, "rules_version": 1})
         async with self.db.transaction() as tx:
             job = await self.jobs.assert_fence(tx, claim, for_dispatch=True)
             await self.binding(binding_id, tx=tx)
@@ -206,6 +211,7 @@ class LibraryStore:
         directory: ScanDirectory,
         page: DirectoryPage,
         recursive: bool,
+        selection: ScanFilter | None = None,
     ) -> bool:
         async with self.db.transaction() as tx:
             await self._fence_directory(tx, claim, snapshot_id, directory)
@@ -213,7 +219,8 @@ class LibraryStore:
             if entries is None:
                 await self._restart_directory(tx, snapshot_id, directory)
                 return False
-            await self._write_entries(tx, snapshot_id, directory, entries, recursive)
+            descend = await self._descent(tx, snapshot_id, directory, recursive, selection)
+            await self._write_entries(tx, snapshot_id, directory, entries, descend)
             await tx.execute(
                 """
                 UPDATE mw_scan_cursors SET state=?,cursor=?,revision=revision+1,observed_count=observed_count+?
@@ -280,13 +287,55 @@ class LibraryStore:
                 return None
         return page.entries
 
+    async def _descent(
+        self, tx: SqlTransaction, snapshot_id: str, directory: ScanDirectory, recursive: bool, selection: ScanFilter | None
+    ) -> Callable[[CloudEntry], bool]:
+        """Which child folders of this directory the scan reads next."""
+        if selection is None:
+            return lambda entry: recursive
+        if await self._inside(tx, snapshot_id, directory, selection):
+            return lambda entry: True
+        parent = tuple(name_key(part) for part in directory.relative_path.split("/")) if directory.relative_path else ()
+
+        def descend(entry: CloudEntry) -> bool:
+            path = (*parent, name_key(entry.name))
+            return selection.selects(path, entry.file_id, entry.name) or selection.leads_to(path, entry.file_id)
+
+        return descend
+
+    @staticmethod
+    async def _inside(tx: SqlTransaction, snapshot_id: str, directory: ScanDirectory, selection: ScanFilter) -> bool:
+        """Whether the filter selects this directory or a folder above it; the scan root itself is never selected."""
+        if not directory.relative_path:
+            return False
+        rows = await tx.fetchall(
+            """
+            WITH RECURSIVE chain(file_id,parent_id,name,depth) AS (
+              SELECT file_id,json_extract(metadata_json,'$.parent_id'),json_extract(metadata_json,'$.name'),0
+              FROM mw_snapshot_entries WHERE snapshot_id=? AND file_id=?
+              UNION ALL
+              SELECT e.file_id,json_extract(e.metadata_json,'$.parent_id'),json_extract(e.metadata_json,'$.name'),chain.depth+1
+              FROM mw_snapshot_entries e JOIN chain ON e.file_id=chain.parent_id
+              WHERE e.snapshot_id=? AND chain.depth<128
+            )
+            SELECT file_id,name FROM chain ORDER BY depth DESC
+            """,
+            (snapshot_id, directory.parent_id, snapshot_id),
+        )
+        path: tuple[str, ...] = ()
+        for row in rows:
+            path = (*path, name_key(row["name"]))
+            if selection.selects(path, row["file_id"], row["name"]):
+                return True
+        return False
+
     async def _write_entries(
         self,
         tx: SqlTransaction,
         snapshot_id: str,
         directory: ScanDirectory,
         entries: tuple[CloudEntry, ...],
-        recursive: bool,
+        descend: Callable[[CloudEntry], bool],
     ) -> None:
         now = self.jobs.clock()
         for entry in entries:
@@ -307,7 +356,7 @@ class LibraryStore:
                 """INSERT INTO mw_snapshot_entries (snapshot_id,binding_id,file_id,relative_path,metadata_json) VALUES (?,?,?,?,?)""",
                 (snapshot_id, entry.binding_id, entry.file_id, relative_path, _json(metadata)),
             )
-            if entry.is_dir and recursive:
+            if entry.is_dir and descend(entry):
                 await tx.execute(
                     "INSERT INTO mw_scan_cursors(snapshot_id,parent_id,state) VALUES (?,?,'pending') ON CONFLICT DO NOTHING",
                     (snapshot_id, entry.file_id),

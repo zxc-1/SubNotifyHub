@@ -7,6 +7,7 @@ from domain.media_workflows.models import JobClaim
 from ports.media_workflows.drive import MediaDrivePort
 from services.media_workflows.jobs.recovery import read_error_outcome
 from services.media_workflows.jobs.registry import JobExecution, JobOutcome
+from services.media_workflows.library.scan_scope import ScanFilter
 from services.media_workflows.stores.library import LibraryStore, scan_snapshot_id
 
 _ABORT_SCAN_CODES = {"ACCOUNT_IDENTITY_CHANGED", "CREDENTIAL_UNAVAILABLE", "PROVIDER_RATE_LIMITED"}
@@ -18,16 +19,17 @@ class Scanner:
         self.drive = drive
         self.page_size = page_size
 
-    async def run(self, claim: JobClaim, binding_id: str, root_id: str, recursive: bool) -> str:
-        snapshot_id = await self.store.begin_scan(claim, binding_id, root_id, recursive)
+    async def run(self, claim: JobClaim, binding_id: str, root_id: str, recursive: bool, filters: dict | None = None) -> str:
+        selection = ScanFilter.parse(filters)
+        snapshot_id = await self.store.begin_scan(claim, binding_id, root_id, recursive, selection)
         try:
-            await self._scan(claim, snapshot_id, binding_id, root_id, recursive)
+            await self._scan(claim, snapshot_id, binding_id, root_id, recursive, selection)
         except (asyncio.CancelledError, MediaWorkflowError):
             await self.store.record_interrupted(claim, snapshot_id)
             raise
         return snapshot_id
 
-    async def _scan(self, claim: JobClaim, snapshot_id: str, binding_id: str, root_id: str, recursive: bool) -> None:
+    async def _scan(self, claim: JobClaim, snapshot_id: str, binding_id: str, root_id: str, recursive: bool, selection: ScanFilter | None) -> None:
         while directory := await self.store.next_directory(claim, snapshot_id):
             try:
                 if directory.parent_id == root_id and directory.revision == 1:
@@ -49,12 +51,12 @@ class Scanner:
                     )
                 await self.store.fail_directory(claim, snapshot_id, directory, exc.code, abort=exc.retryable or exc.code in _ABORT_SCAN_CODES)
             else:
-                await self.store.record_page(claim, snapshot_id, binding_id, directory, page, recursive)
+                await self.store.record_page(claim, snapshot_id, binding_id, directory, page, recursive, selection)
         await self.store.finish_scan(claim, snapshot_id)
 
     async def handle(self, execution: JobExecution) -> JobOutcome:
         args = execution.job["input"]
-        snapshot_id = await self.run(execution.claim, args["binding_id"], args["root_id"], args["recursive"])
+        snapshot_id = await self.run(execution.claim, args["binding_id"], args["root_id"], args["recursive"], args.get("filters"))
         snapshot = await self.store.get_snapshot(snapshot_id)
         result = {"snapshot_id": snapshot_id, "counts": {"files": snapshot["discovered_files"], "dirs": snapshot["discovered_dirs"]}}
         if snapshot["complete"]:

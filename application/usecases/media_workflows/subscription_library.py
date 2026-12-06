@@ -2,8 +2,10 @@
 
 from dataclasses import asdict
 
+from application.usecases.media_workflows.subscription_scan_scope import subscription_scan_filter
 from domain.media_workflows.models import JobCommand
 from domain.media_workflows.states import TERMINAL_JOB_STATES
+from services.media_workflows.config import OrganizationConfig
 from services.media_workflows.jobs.registry import JobOutcome
 from services.media_workflows.stores.analysis import AnalysisStore
 from services.media_workflows.stores.job_errors import recorded_error_code
@@ -44,15 +46,13 @@ class SubscriptionLibrary:
             return saved["analysis_ref"]
         if not saved.get("scan_job_id"):
             saved = _scan_context(saved, metadata, query, phase=phase, files=files)
-            return await self._child(
-                execution,
-                item,
-                key,
-                saved,
-                "library.scan",
-                "scan_job_id",
-                {"binding_id": item["target"]["binding_id"], "root_id": item["target"]["root_id"], "recursive": True},
-            )
+            target = item["target"]
+            scan = {"binding_id": target["binding_id"], "root_id": target["root_id"], "recursive": True}
+            if await self._read_whole_target_before(item):
+                organization = OrganizationConfig.model_validate(execution.job["config_snapshot"].get("organization", {}))
+                selection = await subscription_scan_filter(self.drive, item, metadata, query, organization, files)
+                scan = {**scan, "recursive": False, "filters": selection.as_filters()}
+            return await self._child(execution, item, key, saved, "library.scan", "scan_job_id", scan)
         scan = await self.jobs.get(saved["scan_job_id"], owner_key=item["owner_key"])
         if scan["state"] != "succeeded":
             return self._dependency(scan)
@@ -76,6 +76,24 @@ class SubscriptionLibrary:
             ref = {"analysis_id": analysis_id, "revision": analysis["revision"]}
             await self.jobs.checkpoint_in(tx, execution.claim, key, {**saved, "state": "confirmed", "analysis_ref": ref})
         return ref
+
+    async def _read_whole_target_before(self, item) -> bool:
+        """Whether a round of this subscription already confirmed an inventory scan of the same target.
+
+        The first such round always reads the whole target, so the files of the work found anywhere below it are indexed;
+        later rounds only read the folders that hold them, the organization folders and folders named after the work.
+        """
+        target = item["target"]
+        row = await self.db.fetchone(
+            """SELECT 1 FROM mw_jobs j JOIN mw_job_steps s ON s.job_id=j.job_id
+               WHERE j.owner_key=? AND j.kind='subscription.run' AND j.subject_ref=?
+                 AND json_extract(j.input_json,'$.subscription.target.binding_id')=?
+                 AND json_extract(j.input_json,'$.subscription.target.root_id')=?
+                 AND s.step_key GLOB 'inventory_library.*' AND s.state='confirmed'
+               ORDER BY j.created_at_ms DESC LIMIT 1""",
+            (item["owner_key"], item["subscription_id"], target["binding_id"], target["root_id"]),
+        )
+        return row is not None
 
     async def _needs_review(self, execution, analysis_id, analysis, saved, *, phase, files) -> bool:
         """Whether a person must look at the analysis before the run can trust it."""
