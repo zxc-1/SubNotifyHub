@@ -61,8 +61,8 @@ describe('调度条', () => {
       stale_lease_count: 2,
       pending_unknown_count: 0,
     })
-    // 上限用任务设置里的同时执行数；worker.active 是 worker 循环数，比上限多一个（留给取消、核实）
-    const facts = Object.fromEntries(schedulerFacts(health, NOW, 1).map((f) => [f.key, f]))
+    // 上限取 worker.capacity；worker.active 是 worker 循环数，比上限多一个（留给取消、核实）
+    const facts = Object.fromEntries(schedulerFacts(health, NOW).map((f) => [f.key, f]))
     expect(facts.running.value).toBe('1 / 1')
     expect(facts.queued.value).toBe('4')
     expect(facts.oldest.value).toBe('30 分钟前')
@@ -71,10 +71,18 @@ describe('调度条', () => {
     expect(facts.unknown.tone).toBe('neutral')
   })
 
-  it('还没读到同时执行数时只写正在跑的个数，不拿 worker 循环数当上限', () => {
-    const health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2, capacity: 1, last_tick_at: null } })
-    const facts = Object.fromEntries(schedulerFacts(health, NOW, null).map((f) => [f.key, f]))
-    expect(facts.running.value).toBe('1')
+  it('执行中的上限跟着 /health 的 worker.capacity 走', () => {
+    const health = makeHealth({ job_counts: { running: 2 }, worker: { active: 4, capacity: 3, last_tick_at: null } })
+    const facts = Object.fromEntries(schedulerFacts(health, NOW).map((f) => [f.key, f]))
+    expect(facts.running.value).toBe('2 / 3')
+  })
+
+  it('worker.capacity 不是正整数时只写正在跑的个数，不拿 worker 循环数当上限', () => {
+    for (const capacity of [0, -1, 1.5, Number.NaN, undefined as unknown as number]) {
+      const health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2, capacity, last_tick_at: null } })
+      const facts = Object.fromEntries(schedulerFacts(health, NOW).map((f) => [f.key, f]))
+      expect(facts.running.value, `capacity=${capacity}`).toBe('1')
+    }
   })
 
   it('没有排队时最早排队写「无」；定时器暂停时写明', () => {

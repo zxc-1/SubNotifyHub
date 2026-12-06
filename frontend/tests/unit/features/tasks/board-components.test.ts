@@ -144,10 +144,10 @@ describe('SchedulerBar', () => {
     expect(wrapper.emitted('cleanup')).toHaveLength(1)
   })
 
-  it('执行中写「正在跑的 / 任务设置里的同时执行数」', () => {
-    const health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2, capacity: 1, last_tick_at: null } })
-    const wrapper = mount(SchedulerBar, { props: { health, now: NOW, capacity: 1 } })
-    expect(wrapper.find('[data-fact="running"] dd').text()).toBe('1 / 1')
+  it('执行中写「正在跑的个数 / worker.capacity」', () => {
+    const health = makeHealth({ job_counts: { running: 2 }, worker: { active: 4, capacity: 3, last_tick_at: null } })
+    const wrapper = mount(SchedulerBar, { props: { health, now: NOW } })
+    expect(wrapper.find('[data-fact="running"] dd').text()).toBe('2 / 3')
   })
 
   it('暂停开关、清理被限流时倒计时，到点前点不了', () => {

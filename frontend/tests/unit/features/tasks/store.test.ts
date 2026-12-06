@@ -113,10 +113,6 @@ function serve(byState: Record<string, JobView[]>, cursors: Record<string, numbe
   })
 }
 
-function config(workerConcurrency: number) {
-  return { revision: 1, secret_status: {}, values: { worker_concurrency: workerConcurrency } }
-}
-
 const finishedScan = () =>
   makeDedupTask({ native_state: 'completed', actions: { cancel: false, retry: false } })
 
@@ -140,7 +136,6 @@ describe('任务中心 store', () => {
     for (const fn of [...fakes, ws.subscribe]) fn.mockClear()
     serveEngines()
     system.health.mockResolvedValue(makeHealth())
-    system.config.mockResolvedValue(config(2))
     _resetCooldownsForTest()
   })
 
@@ -189,19 +184,15 @@ describe('任务中心 store', () => {
     expect(store.health?.queue_revision).toBe(7)
   })
 
-  it('读调度台时顺带读任务设置里的同时执行数，调度条拿它当执行中的上限', async () => {
+  it('读调度台不另读任务设置：执行中的上限跟着 /health 的 worker.capacity 走', async () => {
     serve({})
-    system.config.mockResolvedValue(config(1))
+    system.health.mockResolvedValue(
+      makeHealth({ worker: { active: 4, capacity: 3, last_tick_at: null } }),
+    )
     const store = useTasksStore()
     await store.loadBoard()
-    expect(store.capacity).toBe(1)
-
-    system.config.mockRejectedValue(new Error('boom'))
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    await store.loadBoard()
-    expect(store.capacity).toBe(1)
-    expect(warn).toHaveBeenCalledTimes(1)
-    warn.mockRestore()
+    expect(system.config).not.toHaveBeenCalled()
+    expect(store.health?.worker.capacity).toBe(3)
   })
 
   it('秒传、去重失败且能重试的任务进「需要处理」；超过 72 小时的和还在跑的不进', async () => {

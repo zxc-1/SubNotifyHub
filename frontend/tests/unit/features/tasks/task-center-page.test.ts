@@ -60,7 +60,6 @@ const tasksState = reactive({
     dedup: { available: true, items: [], error: null },
   },
   now: Date.parse('2026-12-04T12:00:00Z'),
-  capacity: null as number | null,
 })
 const useFakeTasks = defineStore('tasks-page-test', () => ({
   ...toRefs(tasksState),
@@ -151,15 +150,10 @@ describe('任务中心页面', () => {
     expect(w.find('[data-test="stream-degraded"]').exists()).toBe(true)
   })
 
-  it('调度条的执行中拿任务设置里的同时执行数当上限', async () => {
-    tasksState.health = makeHealth({ job_counts: { running: 1 }, worker: { active: 2, capacity: 1, last_tick_at: null } })
-    tasksState.capacity = 1
-    try {
-      const w = await mountPage()
-      expect(w.find('[data-fact="running"] dd').text()).toBe('1 / 1')
-    } finally {
-      tasksState.capacity = null
-    }
+  it('调度条的执行中拿 /health 的 worker.capacity 当上限', async () => {
+    tasksState.health = makeHealth({ job_counts: { running: 2 }, worker: { active: 4, capacity: 3, last_tick_at: null } })
+    const w = await mountPage()
+    expect(w.find('[data-fact="running"] dd').text()).toBe('2 / 3')
   })
 
   it('暂停领取时排队区写明要恢复领取后才会开始', async () => {
