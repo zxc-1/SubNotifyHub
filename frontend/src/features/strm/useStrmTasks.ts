@@ -248,7 +248,7 @@ export function useStrmTasks() {
   async function archiveProfile(profile: StrmProfileView): Promise<boolean> {
     const ok = await confirm({
       title: '归档生成配置',
-      message: `归档「${profile.name}」？以后不再用它生成，已经生成的 STRM 文件不删。`,
+      message: `归档「${profile.name}」？以后不再用它生成，已经生成的 STRM 文件不删。如果有订阅用它生成 STRM，那些订阅以后生成会失败，要先到订阅里换一个。`,
       okText: '归档',
       danger: true,
     })

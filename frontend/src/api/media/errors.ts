@@ -73,6 +73,10 @@ const BY_CODE: Record<string, [title: string, action: MediaErrorAction]> = {
   RAPID_DISABLED: ['秒传没有启用', 'unavailable'],
   UPSTREAM_ERROR: ['上游服务没有完成请求', 'retry'],
   PLAYBACK_UNAVAILABLE: ['播放暂时不可用', 'retry'],
+  // 后台任务记在 Job.error 里的（API 规格第 8 节末尾）：读任务时出现，不是 HTTP 错误
+  TASK_TIMEOUT: ['运行超时', 'retry'],
+  STRM_MAPPING_FAILED: ['有映射没生成成功', 'retry'],
+  STRM_MAPPING_PENDING: ['有映射在等人处理', 'check_later'],
 }
 
 const FIELD_MESSAGES: Record<string, string> = {

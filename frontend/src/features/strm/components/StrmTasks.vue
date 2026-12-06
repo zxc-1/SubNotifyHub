@@ -4,6 +4,7 @@
 // 下面每条映射一行：开关、云盘目录 → 输出目录、产物数、单独跑全量 / 修复（用这条映射的 profile）。
 // 开关映射时整张映射表一起提交（后端 path_mappings 整个替换）。
 // 新建 / 编辑用抽屉（StrmTaskEditor）：保存失败时抽屉留着，原因写在里面；没收到结果时关掉抽屉，顶部接手。
+// 下面「其他生成配置」列不属于任何任务的 profile（订阅单独建的、任务归档后留下的）：可以全量、修复、归档。
 // 后端事实（strm_tasks.py、strm.py 的 trigger）：任务的「启用」只管定时，停用了照样能手动运行；
 // 单条映射的全量要 profile 开着，修复不要求；增量要指定文件（生活事件、订阅流水线用），这里不给。
 import { computed, onMounted, ref, watch } from 'vue'
@@ -20,7 +21,7 @@ import JobDrawer from '@/features/tasks/components/JobDrawer.vue'
 import { useToast } from '@/composables/useToast'
 import type { StrmProfileView, StrmTaskView } from '@/types/media'
 import { useStrmApi } from '../api'
-import { dirLabel, scheduleText } from '../strmView'
+import { dirLabel, lastOutcome, looseOrigin, modeLabel, scheduleText } from '../strmView'
 import type { DraftErrors, TaskSave } from '../taskDraft'
 import { useStrmTasks } from '../useStrmTasks'
 import StrmTaskEditor from './StrmTaskEditor.vue'
@@ -28,7 +29,7 @@ import StrmTaskEditor from './StrmTaskEditor.vue'
 const api = useStrmApi()
 const toast = useToast()
 const store = useStrmTasks()
-const { loading, loadError, accounts, defaults, counts, busy, pending, rows } = store
+const { loading, loadError, accounts, defaults, counts, busy, pending, rows, loose } = store
 onMounted(() => void store.load())
 
 const now = ref(Date.now())
@@ -93,6 +94,8 @@ watch(editingTask, (task) => {
 })
 
 const mappingTitle = (task: StrmTaskView, index: number) => `${task.name} · 映射 ${index + 1}`
+const profileSchedule = (p: StrmProfileView) =>
+  scheduleText(p.schedule ?? DEFAULT_SCHEDULE, p.next_run_at ? Date.parse(p.next_run_at) : null)
 const hasEnabled = (task: StrmTaskView) => (task.path_mappings ?? []).some((m) => m.enabled)
 const NO_PROFILE = '任务保存成功后才能单独运行'
 const fullTitle = (profile: StrmProfileView | null) =>
@@ -323,6 +326,87 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
         <p v-else class="st-empty-maps">还没有映射：编辑任务，加一个要生成的目录。</p>
       </li>
     </ul>
+    <section
+      v-if="!loading && !loadError && loose.length > 0"
+      class="st-loose"
+      data-test="loose-profiles"
+      aria-labelledby="st-loose-title"
+    >
+      <h3 id="st-loose-title" class="st-loose-title">其他生成配置</h3>
+      <p class="st-lead">
+        不属于任何任务的生成配置：订阅单独建的，或者任务归档后留下的。改设置要在订阅或任务里改。
+      </p>
+      <ul class="st-maps">
+        <li
+          v-for="p in loose"
+          :key="p.profile_id"
+          class="st-map st-loose-row"
+          :class="{ 'is-off': !p.enabled }"
+          :data-profile="p.profile_id"
+        >
+          <div class="st-loose-main">
+            <div class="st-task-line">
+              <strong class="st-name">{{ p.name }}</strong>
+              <JobStatus
+                v-if="lastOutcome(p.last_outcome)"
+                v-bind="lastOutcome(p.last_outcome) ?? { state: '' }"
+              />
+              <span v-if="!p.enabled" class="st-tag">已停用</span>
+            </div>
+            <p class="st-meta">
+              <span>{{ accountText(p.binding_id) }}</span>
+              <span>{{ modeLabel(p.mode) }}</span>
+              <span>{{ p.enabled ? profileSchedule(p) : '不定时运行' }}</span>
+              <span>{{ looseOrigin(p) }}</span>
+            </p>
+            <p class="st-loose-dirs">
+              <span class="st-cloud">
+                <Icon name="folder" :size="14" />
+                {{ dirLabel(accountOf(p.binding_id), p.cloud_root_id) }}
+              </span>
+              <span class="st-arrow" aria-hidden="true">→</span>
+              <span class="st-out">
+                <Icon name="layers" :size="14" />
+                <span class="st-path">{{ p.output_root }}</span>
+              </span>
+              <span class="st-count m-num" data-test="artifact-count">{{ countText(p) }}</span>
+            </p>
+          </div>
+          <span class="st-map-actions">
+            <button
+              type="button"
+              class="m-btn m-btn-sm m-btn-ghost"
+              data-action="full"
+              :title="p.enabled ? '扫描这个云盘目录，重新生成一遍' : '停用了，不能全量生成'"
+              :disabled="!p.enabled || busy[p.profile_id]"
+              @click="store.runProfile(p, 'full', p.name)"
+            >
+              全量
+            </button>
+            <button
+              type="button"
+              class="m-btn m-btn-sm m-btn-ghost"
+              data-action="repair"
+              title="按现在的设置重写已经生成的文件（改了播放地址后用）"
+              :disabled="busy[p.profile_id]"
+              @click="store.runProfile(p, 'repair', p.name)"
+            >
+              修复
+            </button>
+            <button
+              type="button"
+              class="m-btn m-btn-sm m-btn-ghost"
+              data-action="archive"
+              :aria-label="`归档「${p.name}」`"
+              :disabled="busy[p.profile_id]"
+              @click="store.archiveProfile(p)"
+            >
+              <Icon name="trash" :size="14" />
+            </button>
+          </span>
+        </li>
+      </ul>
+    </section>
     <Drawer
       :open="historyOf !== null"
       :title="historyOf ? `运行记录：${historyOf.name}` : '运行记录'"
@@ -475,6 +559,38 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
   font-size: var(--fs-xs);
   color: var(--m-text-3);
   white-space: nowrap;
+}
+.st-loose {
+  margin-top: 24px;
+}
+.st-loose-title {
+  margin: 0 0 4px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--m-text);
+}
+.st-loose .st-maps {
+  margin-top: 10px;
+}
+.st-loose-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.st-loose-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.st-loose-dirs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+}
+.st-tag {
+  font-size: var(--fs-xs);
+  color: var(--m-text-3);
 }
 .st-empty-maps {
   margin: 0;

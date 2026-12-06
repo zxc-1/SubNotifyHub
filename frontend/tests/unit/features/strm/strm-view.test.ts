@@ -100,7 +100,8 @@ describe('状态的说法', () => {
 
   it('产物状态和播放授权', () => {
     expect(v.artifactState('committed')).toEqual({ label: '已生成', tone: 'success' })
-    expect(v.artifactState('missing')).toEqual({ label: '文件不见了', tone: 'error' })
+    // 色调和任务状态共用一套（jobPresentation 的 Tone），出错是 danger
+    expect(v.artifactState('missing')).toEqual({ label: '文件不见了', tone: 'danger' })
     expect(v.artifactState('revoked').label).toBe('已撤销')
     expect(v.artifactState('weird')).toEqual({ label: 'weird', tone: 'neutral' })
     expect(v.ARTIFACT_STATES.map((s) => s.value)).toEqual([
@@ -111,6 +112,29 @@ describe('状态的说法', () => {
       'conflict',
       'revoked',
     ])
+  })
+
+  it('生成方式：原样、按整理结果', () => {
+    expect(v.modeLabel('raw')).toBe('原样')
+    expect(v.modeLabel('organized')).toBe('按整理结果')
+  })
+
+  it('上次结果：任务状态照状态表；错误码写成失败和原因', () => {
+    expect(v.lastOutcome(null)).toBeNull()
+    expect(v.lastOutcome('succeeded')).toEqual({ state: 'succeeded' })
+    expect(v.lastOutcome('partial_success')).toEqual({ state: 'partial_success' })
+    expect(v.lastOutcome('TASK_TIMEOUT')).toEqual({
+      state: 'TASK_TIMEOUT',
+      label: '失败：运行超时',
+      tone: 'danger',
+    })
+    expect(v.lastOutcome('WEIRD_CODE')).toMatchObject({ label: '失败：WEIRD_CODE', tone: 'danger' })
+  })
+
+  it('其他生成配置是哪来的', () => {
+    const p = makeStrmProfile({ mapping_set_id: null })
+    expect(v.looseOrigin(p)).toBe('不属于任何任务（例如订阅用的）')
+    expect(v.looseOrigin({ ...p, mapping_set_id: 'strm_task_gone' })).toBe('原来的任务已经归档')
   })
 
   it('最近接收的复制状态', () => {

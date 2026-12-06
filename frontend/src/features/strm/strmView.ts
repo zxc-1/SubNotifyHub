@@ -3,7 +3,9 @@
 // 任务视图里没有 profile_id，按任务 ID + 云盘根 + 输出根对上；不属于任何现有任务的 profile
 // （例如订阅引用的、任务归档后留下的）放「其他生成配置」。
 import { rootIdOf } from '@/api/media/directories'
+import { codeTitle } from '@/api/media/errors'
 import { cronText } from '@/features/media/cron'
+import { jobState, type Tone } from '@/features/media/jobPresentation'
 import type {
   CloudAccountView,
   StrmProfileView,
@@ -12,7 +14,7 @@ import type {
 } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 
-export type Tone = 'success' | 'info' | 'warning' | 'error' | 'neutral'
+export type { Tone }
 export interface Labeled {
   label: string
   tone: Tone
@@ -82,12 +84,31 @@ export function scheduleText(
 const PLAY_MODES: Record<string, string> = { auto: '自动', redirect: '302 跳转', proxy: '本机代理' }
 export const playModeLabel = (mode: string): string => PLAY_MODES[mode] ?? mode
 
+const MODES: Record<string, string> = { raw: '原样', organized: '按整理结果' }
+export const modeLabel = (mode: string): string => MODES[mode] ?? mode
+
+/**
+ * profile 的上次结果（stores/strm.py 的 _profile_view：错误码、结果或状态三选一）：
+ * 是任务状态就照状态表显示，不是就当错误码，写成「失败：原因」。
+ */
+export function lastOutcome(
+  value: string | null | undefined,
+): { state: string; label?: string; tone?: Tone } | null {
+  if (!value) return null
+  if (!jobState(value).unknown) return { state: value }
+  return { state: value, label: `失败：${codeTitle(value) ?? value}`, tone: 'danger' }
+}
+
+/** 不属于任何现有任务的 profile 是哪来的：没有 mapping_set_id 的是订阅这类单独建的，有的是任务归档后留下的 */
+export const looseOrigin = (profile: StrmProfileView): string =>
+  profile.mapping_set_id ? '原来的任务已经归档' : '不属于任何任务（例如订阅用的）'
+
 /** 产物状态；下拉筛选按这个顺序 */
 export const ARTIFACT_STATES: ReadonlyArray<{ value: string } & Labeled> = [
   { value: 'committed', label: '已生成', tone: 'success' },
   { value: 'planned', label: '待生成', tone: 'info' },
   { value: 'writing', label: '正在写', tone: 'info' },
-  { value: 'missing', label: '文件不见了', tone: 'error' },
+  { value: 'missing', label: '文件不见了', tone: 'danger' },
   { value: 'conflict', label: '有冲突', tone: 'warning' },
   { value: 'revoked', label: '已撤销', tone: 'neutral' },
 ]

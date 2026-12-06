@@ -474,4 +474,95 @@ describe('STRM 任务列表', () => {
       expect(toast.warn).toHaveBeenCalledWith('这个任务已经不在了（可能被归档了）')
     })
   })
+
+  describe('其他生成配置', () => {
+    // 订阅用的（不属于任务）、原来的任务归档了留下的
+    const SUB = makeStrmProfile({
+      profile_id: 'p9',
+      name: '订阅 STRM',
+      mapping_set_id: null,
+      cloud_root_id: '0',
+      output_root: '/strm/subs',
+      mode: 'organized',
+      revision: 2,
+      last_outcome: 'succeeded',
+    })
+    const LEFT = makeStrmProfile({
+      profile_id: 'p8',
+      name: '旧任务',
+      mapping_set_id: 'strm_task_gone',
+      cloud_root_id: '66',
+      output_root: '/strm/old',
+      enabled: false,
+      last_outcome: 'TASK_TIMEOUT',
+    })
+    const section = (w: VueWrapper) => w.find('[data-test="loose-profiles"]')
+    const loose = (w: VueWrapper, id: string) => section(w).find(`[data-profile="${id}"]`)
+    beforeEach(() => {
+      api.profiles.mockResolvedValue({
+        items: [PROFILE, SUB, LEFT],
+        next_cursor: null,
+        total: 3,
+      })
+    })
+
+    it('列出不属于任何任务的：名称、账号、目录、模式、上次结果，写明是哪来的', async () => {
+      const w = await mountIt()
+      expect(
+        section(w)
+          .findAll('[data-profile]')
+          .map((n) => n.attributes('data-profile')),
+      ).toEqual(['p9', 'p8'])
+      const sub = loose(w, 'p9').text()
+      expect(sub).toContain('订阅 STRM')
+      expect(sub).toContain('115 · 115 主账号')
+      expect(sub).toContain('根目录')
+      expect(sub).toContain('/strm/subs')
+      expect(sub).toContain('按整理结果')
+      expect(sub).toContain('不属于任何任务（例如订阅用的）')
+      expect(sub).toContain('完成')
+      const left = loose(w, 'p8').text()
+      expect(left).toContain('原来的任务已经归档')
+      expect(left).toContain('原样')
+      expect(left).toContain('已停用')
+      expect(left).toContain('超时')
+    })
+
+    it('全量要开着，修复都能跑；用这个配置的版本', async () => {
+      api.send.mockResolvedValue(receipt())
+      const w = await mountIt()
+      expect(loose(w, 'p8').find('[data-action="full"]').attributes('disabled')).toBeDefined()
+      await loose(w, 'p9').find('[data-action="full"]').trigger('click')
+      await flushPromises()
+      await loose(w, 'p8').find('[data-action="repair"]').trigger('click')
+      await flushPromises()
+      expect(sentBodies()).toEqual([
+        ['POST', '/api/media/strm-profiles/p9/runs', { expected_revision: 2, mode: 'full' }],
+        ['POST', '/api/media/strm-profiles/p8/runs', { expected_revision: 1, mode: 'repair' }],
+      ])
+    })
+
+    it('归档先确认（写明订阅会受影响），取消不发；归档后从列表去掉', async () => {
+      api.send.mockResolvedValueOnce({})
+      const w = await mountIt()
+      confirm.mockResolvedValueOnce(false)
+      await loose(w, 'p9').find('[data-action="archive"]').trigger('click')
+      await flushPromises()
+      expect(api.send).not.toHaveBeenCalled()
+      expect(confirm.mock.calls[0][0].message).toContain('订阅')
+      api.profiles.mockResolvedValue({ items: [PROFILE, LEFT], next_cursor: null, total: 2 })
+      await loose(w, 'p9').find('[data-action="archive"]').trigger('click')
+      await flushPromises()
+      expect(sentBodies()).toEqual([
+        ['DELETE', '/api/media/strm-profiles/p9?expected_revision=2', undefined],
+      ])
+      expect(loose(w, 'p9').exists()).toBe(false)
+    })
+
+    it('都属于任务时不显示这一块', async () => {
+      api.profiles.mockResolvedValue({ items: [PROFILE], next_cursor: null, total: 1 })
+      const w = await mountIt()
+      expect(section(w).exists()).toBe(false)
+    })
+  })
 })
