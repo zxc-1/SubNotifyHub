@@ -1,5 +1,5 @@
 // 由 scripts/gen-media-types.mjs 从原生媒体后端合同生成，不要手改；合同变了就重新运行 pnpm gen:media-types。
-// media-contract-sha256: 25731f31a0d2ff6b3894f06b8282560e68f8d32b370a118093ac6cd70cb25d48
+// media-contract-sha256: f2e437e0037a32b60b179bddd0170dc70f2bf274ccfcc93a05e847bc8e16ca5b
 // media-contract-paths: 180
 // media-contract-operations: 215
 export type paths = Record<string, never>;
@@ -7346,7 +7346,7 @@ export interface components {
             cron: string;
             /**
              * Enabled
-             * @default false
+             * @default true
              */
             enabled: boolean;
             /**

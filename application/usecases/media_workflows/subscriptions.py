@@ -63,7 +63,7 @@ PrepareSubscription = Callable[[dict], Awaitable[tuple[dict, list[dict]]]]
 
 
 class SubscriptionSchedule(ConfigSection):
-    enabled: bool = False
+    enabled: bool = True
     cron: str = "0 */6 * * *"
     timezone: str = "Asia/Shanghai"
 
@@ -435,7 +435,7 @@ class SubscriptionUsecase:
             "revision": revision,
             "target": target.model_dump() if target else None,
             "policy": _initial_policy(config),
-            "schedule": {"enabled": False, "cron": config.cron, "timezone": config.timezone},
+            "schedule": {"enabled": True, "cron": config.cron, "timezone": config.timezone},
             "cleanup": config.subscription_defaults.cleanup.model_dump(mode="json"),
             "organization": config.organization.model_dump(mode="json"),
         }
@@ -532,7 +532,7 @@ class SubscriptionUsecase:
     def _creation_data(self, config: MediaConfig, body: dict) -> dict:
         defaults = {
             "policy": _initial_policy(config),
-            "schedule": {"enabled": False, "cron": config.cron, "timezone": config.timezone},
+            "schedule": {"enabled": True, "cron": config.cron, "timezone": config.timezone},
         }
         data = _merge(defaults, body)
         data["policy"] = _definition_policy(config, body.get("policy"))

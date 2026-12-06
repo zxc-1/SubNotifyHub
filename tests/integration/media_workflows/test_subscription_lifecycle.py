@@ -232,7 +232,7 @@ async def test_cleanup_preserves_a_file_when_its_parent_tree_left_the_subscripti
 
 
 @pytest.mark.asyncio
-async def test_expiry_waits_for_the_scheduler_and_archives_stale_unscheduled_subscriptions(strm_db):
+async def test_expiry_waits_for_the_scheduler_and_archives_stale_subscriptions(strm_db):
     from application.usecases.media_workflows.subscription_lifecycle import SubscriptionLifecycle
 
     commands, _, runner, now = await _wire_manual_subscription(strm_db, {"e01": ("Show.S01E01.720p.mkv", (1,))}, (-1, -1))
@@ -242,7 +242,6 @@ async def test_expiry_waits_for_the_scheduler_and_archives_stale_unscheduled_sub
     assert (await _finish_subscription(runner, commands.jobs, first.job_id, now))["state"] == "succeeded"
     await configure(commands, inactive_days=2)
     lifecycle = SubscriptionLifecycle(commands, None, None, None)
-    assert not item["schedule"]["enabled"]
     assert await lifecycle.expire_inactive(now[0]) == 0
     now[0] += 3 * 86400_000
     await commands.db.execute("UPDATE mw_runtime_control SET scheduler_paused=1")

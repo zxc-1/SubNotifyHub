@@ -70,13 +70,16 @@ async def test_subscription_creation_inherits_saved_target_when_omitted(strm_db)
     async with _client(commands) as client:
         saved = await _save_config(client, {"subscription_defaults": {"target": target}}, "directory")
         assert saved.status_code == 200, saved.text
-        assert (await client.get(_DEFAULTS)).json()["data"]["target"] == target
+        defaults = (await client.get(_DEFAULTS)).json()["data"]
+        assert defaults["target"] == target
+        # 网页新建的订阅和其他入口一样默认按计划运行
+        assert defaults["schedule"]["enabled"] is True
         ordinary = await _create(client, body, "ordinary")
         compatibility = NativeSubscriptionBackend(client._transport.app.state.media_workflows)
         compat = (await compatibility.ensure(operator(), {**body, "tmdb_id": 100}, "compatibility"))["subscription"]
 
         assert ordinary["target"] == compat["target"] == target
-        assert ordinary["schedule"]["enabled"] is False
+        assert ordinary["schedule"]["enabled"] is True
         assert compat["schedule"]["enabled"] is True
 
         assert (await _create(client, {**body, "tmdb_id": 101, "target": None}, "null-target"))["target"] == target
