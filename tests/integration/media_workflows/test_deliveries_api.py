@@ -118,3 +118,52 @@ async def test_subscription_and_idempotency_roll_back_if_management_outbox_canno
     await rt.db.execute("DROP TRIGGER reject_test_notification")
     await rt.subscription_commands.create(actor, body, "atomic")
     assert (await rt.db.fetchone("SELECT count(*) FROM mw_outbox"))[0] == 1
+
+
+async def test_unknown_notification_is_resent_through_http_only_on_request(media_client, monkeypatch):
+    rt = media_client.runtime
+    rt.settings.NOTIFIER_DRY_RUN = False
+    rt.settings.NOTIFIER_TYPES = "telegram"
+    rt.settings.TG_BOT_TOKEN = "fixture-token"
+    rt.settings.TG_CHAT_ID = "-42"
+    outcomes = iter([httpx.ReadTimeout, None])
+    texts = []
+
+    def telegram(request):
+        texts.append(json.loads(request.content)["text"])
+        if (failure := next(outcomes)) is not None:
+            raise failure("timed out after the request was written", request=request)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 5}})
+
+    async with rt.db.transaction() as tx:
+        event = await rt.events.append_in(
+            tx,
+            "strm.changed",
+            context=CommandContext("system", "system", "r", "t", rt.backend_instance_id),
+            owner_key="library:default",
+            payload={"counts": {"changed": 1}},
+        )
+        event_id = await rt.outbox.enqueue_in(tx, source_event_id=event["event_id"], owner_key="library:default", kind="notify", payload={"changed": 1})
+    url = f"/api/media/deliveries/{event_id}"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(telegram)) as upstream:
+
+        async def get_http_client():
+            return upstream
+
+        monkeypatch.setattr("integrations.telegram_client.get_http_client", get_http_client)
+        assert await rt.delivery.run_once(rt.jobs.clock()) == 1
+        data = (await media_client.get(url)).json()["data"]
+        assert (data["state"], data["actions"]) == ("unknown", {"retry": False, "resend": True})
+        unsafe = await media_client.post(url + "/retry", json={"expected_revision": data["revision"]}, headers={"Idempotency-Key": "safe-retry"})
+        assert unsafe.status_code == 409 and unsafe.json()["error"]["code"] == "DELIVERY_OUTCOME_UNKNOWN"
+        for _ in range(2):
+            resent = await media_client.post(url + "/resend", json={"expected_revision": data["revision"]}, headers={"Idempotency-Key": "resend"})
+            assert resent.status_code == 202, resent.text
+        assert resent.json()["data"]["state"] == "pending"
+        assert await rt.delivery.run_once(rt.jobs.clock()) == 1
+        assert not await rt.delivery.run_once(rt.jobs.clock())
+    final = (await media_client.get(url)).json()["data"]
+    assert (final["state"], final["parts"][0]["message_id"], final["actions"]) == ("sent", "5", {"retry": False, "resend": False})
+    assert len(texts) == 2 and texts[0] == texts[1]
+    finished = await media_client.post(url + "/resend", json={"expected_revision": final["revision"]}, headers={"Idempotency-Key": "late"})
+    assert finished.status_code == 409 and finished.json()["error"]["code"] == "ACTION_NOT_SUPPORTED"

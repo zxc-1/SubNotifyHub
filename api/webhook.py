@@ -116,7 +116,13 @@ async def _route_native_emby(request: Request, payload: dict[str, Any]) -> tuple
     notification = payload
     if runtime is not None and runtime.enabled:
         if not runtime.ready:
-            return error_response("MEDIA_RUNTIME_UNAVAILABLE", "媒体工作流尚未就绪", status_code=503), notification
+            # 启动中或启动失败时读不到原生的 Emby 设置：这次照旧走原来的通知，不让通知跟着丢掉
+            biz.warn(
+                "⚠️ 原生媒体后端还没就绪：这次 Emby 回调照旧走原来的通知，原生的删除同步和入库记录这次不处理。建议：查看原生媒体后端的启动日志。",
+                原因=str(getattr(runtime, "reason", "") or ""),
+                reason="native_media_not_ready",
+            )
+            return None, notification
         try:
             decision = await runtime.emby_servers.webhook(payload, deletions=runtime.emby_deletions, on_known_server=schedule_ingest_monitor)
         except MediaWorkflowError as exc:

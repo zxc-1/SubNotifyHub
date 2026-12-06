@@ -17,7 +17,7 @@ from services.media_workflows.stores.events import EventStore
 pytestmark = pytest.mark.asyncio
 
 
-async def seed(store, *, size=1, kind="notify"):
+async def seed(store, *, size=1, kind="notify", extra=None):
     async with store.db.transaction() as tx:
         event = await store.events.append_in(
             tx,
@@ -27,7 +27,7 @@ async def seed(store, *, size=1, kind="notify"):
             payload={"counts": {"changed": size}},
             now_ms=1000,
         )
-        kwargs = dict(source_event_id=event["event_id"], owner_key="library:default", kind=kind, payload={"size": size})
+        kwargs = dict(source_event_id=event["event_id"], owner_key="library:default", kind=kind, payload={"size": size, **(extra or {})})
         first = await store.enqueue_in(tx, **kwargs)
         assert await store.enqueue_in(tx, **kwargs) == first
         return first
@@ -40,7 +40,7 @@ def preparation(sender):
     return prepare
 
 
-async def test_partial_retry_only_rejected_part_and_preserve_destination(tmp_path):
+async def test_rate_limited_part_is_resent_automatically_to_the_recorded_destination(tmp_path):
     from services.media_workflows.jobs.delivery import OutboxDispatcher
     from services.media_workflows.stores.outbox import OutboxStore
 
@@ -51,7 +51,7 @@ async def test_partial_retry_only_rejected_part_and_preserve_destination(tmp_pat
     calls = []
 
     async def send(method, **kwargs):
-        calls.append(kwargs["json_payload"]["text"])
+        calls.append((kwargs["json_payload"]["chat_id"], kwargs["json_payload"]["text"]))
         if len(calls) == 2:
             return {"ok": False, "error_code": 429, "parameters": {"retry_after": 5}}
         return {"ok": True, "result": {"message_id": len(calls)}}
@@ -65,16 +65,21 @@ async def test_partial_retry_only_rejected_part_and_preserve_destination(tmp_pat
         assert await dispatcher.run_once(1000) == 1
         assert await dispatcher.run_once(1000) == 1
         view = await store.get(event, "library:default")
-        assert view["state"] == "partial_success" and view["actions"]["retry"]
+        # 被限流的分段排回队里自动重发：等够 Telegram 给的 5 秒，也不早于 30 秒的起步间隔；等待期间没有手动操作
+        assert (view["state"], view["error"], view["actions"]) == ("pending", {"code": "TELEGRAM_429"}, {"retry": False, "resend": False})
+        assert [p["state"] for p in view["parts"]] == ["sent", "pending"]
         assert "-100123456" not in str(view) and "fixture-token" not in str(view) and "a" * 200 not in str(view)
-        async with db.transaction() as tx:
-            await store.retry_in(tx, event, "library:default", view["revision"])
-        assert not await dispatcher.run_once(5999)
-        now[0] = 6000
-        assert await dispatcher.run_once(6000) == 1
+        assert not await dispatcher.run_once(30999)
+        now[0] = 31000
+        assert await dispatcher.run_once(31000) == 1
         final = await store.get(event, "library:default")
-        assert final["state"] == "sent" and [p["message_id"] for p in final["parts"]] == ["1", "3"]
+        assert (final["state"], final["error"]) == ("sent", None)
+        assert [p["message_id"] for p in final["parts"]] == ["1", "3"]
         assert calls[0] != calls[1] == calls[2]
+        updates = await db.fetchall(
+            "SELECT level,code,json_extract(payload_json,'$.state') FROM mw_job_events WHERE event_type='delivery.updated' ORDER BY event_id"
+        )
+        assert [tuple(row) for row in updates] == [("INFO", None, "pending"), ("WARNING", "TELEGRAM_429", "pending"), ("INFO", None, "sent")]
     finally:
         await db.close()
 
@@ -144,26 +149,23 @@ async def test_middle_429_defers_remaining_parts_across_restart(tmp_path, legacy
     try:
         store = OutboxStore(db, clock=lambda: now)
         dispatcher = OutboxDispatcher(store, sender.send_part)
-        now = 5999
+        now = 30999
         assert await dispatcher.run_once(now) == 1
         assert len(calls) == 2
         assert (await store.get(other, "library:default"))["state"] == "skipped"
         assert await dispatcher.run_once(now) == 0
         view = await store.get(event, "library:default")
-        assert [part["state"] for part in view["parts"]] == ["sent", "rejected_before_send", "pending"]
+        assert view["state"] == "pending" and [part["state"] for part in view["parts"]] == ["sent", "pending", "pending"]
 
-        now = 6000
+        # 被限流的第二段先补发，再发第三段，顺序不乱
+        now = 31000
         assert await dispatcher.run_once(now) == 1
-        view = await store.get(event, "library:default")
-        assert view["state"] == "partial_success"
-        assert await dispatcher.run_once(now) == 0
-        async with db.transaction() as tx:
-            await store.retry_in(tx, event, "library:default", view["revision"])
         assert await dispatcher.run_once(now) == 1
         final = await store.get(event, "library:default")
         assert final["state"] == "sent"
-        assert [part["message_id"] for part in final["parts"]] == ["1", "4", "3"]
-        assert len(calls) == 4 and calls[1] == calls[3]
+        assert [part["message_id"] for part in final["parts"]] == ["1", "3", "4"]
+        assert len(calls) == 4 and calls[1] == calls[2]
+        assert await dispatcher.run_once(now) == 0
     finally:
         await db.close()
 
@@ -188,8 +190,8 @@ async def test_rate_limited_telegram_part_leaves_other_channel_available(tmp_pat
         assert await dispatcher.run_once(1000) == 1
         assert await dispatcher.run_once(1000) == 1
         view = await store.get(event, "library:default")
-        assert [part["state"] for part in view["parts"]] == ["rejected_before_send", "pending", "skipped"]
-        assert await dispatcher.run_once(5999) == 0
+        assert [part["state"] for part in view["parts"]] == ["pending", "pending", "skipped"]
+        assert await dispatcher.run_once(30999) == 0
     finally:
         await db.close()
 
@@ -258,18 +260,17 @@ async def test_emby_retries_only_after_rate_limit_then_records_accepted_request(
             event = await seed(store, kind="emby.refresh")
             assert await OutboxDispatcher(store, refresh.send_part).run_once(now) == 1
             view = await store.get(event, "library:default")
-            assert view["state"] == "failed" and view["actions"]["retry"]
-            async with db.transaction() as tx:
-                await store.retry_in(tx, event, "library:default", view["revision"])
+            assert (view["state"], view["error"], view["actions"]["retry"]) == ("pending", {"code": "EMBY_RATE_LIMITED"}, False)
         finally:
             await db.close()
         db = await Db.open(path)
         try:
             store = OutboxStore(db, clock=lambda: now)
             dispatcher = OutboxDispatcher(store, refresh.send_part)
-            now = 5999
+            assert (await store.get(event, "library:default"))["state"] == "pending"
+            now = 30999
             assert await dispatcher.run_once(now) == 0
-            now = 6000
+            now = 31000
             assert await dispatcher.run_once(now) == 1
             view = await store.get(event, "library:default")
             assert (view["state"], view["parts"][0]["code"], view["actions"]["retry"]) == ("sent", "EMBY_REFRESH_REQUESTED", False)
@@ -290,7 +291,10 @@ async def test_legacy_emby_rejection_without_http_status_cannot_resend(tmp_path,
         store = OutboxStore(db, prepare=EmbyRefreshAdapter(lambda: settings).plan, clock=lambda: 1000)
         event = await seed(store, kind="emby.refresh")
         claim = await store.claim(1000, "worker", lease_ms=1000)
-        await store.record(claim, ChannelReceipt(claim.part.part_id, "rejected_before_send", code="EMBY_REFRESH_REJECTED", retryable=retryable), 1000)
+        await store.record(claim, ChannelReceipt(claim.part.part_id, "rejected_before_send", code="EMBY_REFRESH_REJECTED"), 1000)
+        if retryable:
+            # Older versions could store this generic rejection as retryable; current ones would queue it for an automatic resend.
+            await db.execute("UPDATE mw_outbox SET receipt_json=json_set(receipt_json,'$.parts[0].retryable',json('true')) WHERE event_id=?", (event,))
         if already_queued:
             # Older versions cleared the rejection code when an operator queued the retry.
             await db.execute(
@@ -338,5 +342,126 @@ async def test_confirmed_emby_access_refusal_remains_failed(tmp_path):
         assert view["state"] == "failed" and not view["actions"]["retry"]
         assert (await store.list("library:default", state="failed"))["items"] == [view]
         assert (await ConfigStore(db).health(1000))["outbox"] == {"failed": 1}
+    finally:
+        await db.close()
+
+
+def _offline_telegram(sends, now):
+    async def offline(method, **kwargs):
+        sends.append(now[0])
+        return {"ok": False, "description": "ConnectError: refused", "_status": 0, "_not_sent": True}
+
+    return offline
+
+
+async def test_unsent_part_is_resent_with_growing_waits_then_left_for_a_manual_retry(tmp_path):
+    from services.media_workflows.jobs.delivery import OutboxDispatcher
+    from services.media_workflows.stores.outbox import OutboxStore
+
+    path = tmp_path / "outbox.db"
+    await apply_migrations(path)
+    db = await Db.open(path)
+    now, sends = [1000], []
+    config = SimpleNamespace(NOTIFIER_TYPES="telegram", TG_BOT_TOKEN="fixture", TG_CHAT_ID="test-chat")
+    sender = TrackedDelivery(lambda: config, call=_offline_telegram(sends, now))
+    store = OutboxStore(db, prepare=preparation(sender), clock=lambda: now[0])
+    dispatcher = OutboxDispatcher(store, sender.send_part)
+    try:
+        event = await seed(store)
+        waits = []
+        while await dispatcher.run_once(now[0]):
+            view = await store.get(event, "library:default")
+            if view["state"] != "pending":
+                break
+            assert view["error"] == {"code": "TELEGRAM_NETWORK_UNAVAILABLE"} and not view["actions"]["retry"]
+            due = (await db.fetchone("SELECT available_at_ms FROM mw_outbox WHERE event_id=?", (event,)))[0]
+            waits.append(due - now[0])
+            assert not await dispatcher.run_once(due - 1)
+            now[0] = due
+        # 连不上 Telegram 时从 30 秒起翻倍等待，最长 30 分钟，最多自动重发 12 次
+        assert waits == [min(30_000 * 2**n, 1_800_000) for n in range(12)]
+        assert len(sends) == 13
+        view = await store.get(event, "library:default")
+        assert (view["state"], view["error"], view["actions"]) == ("failed", {"code": "TELEGRAM_NETWORK_UNAVAILABLE"}, {"retry": True, "resend": False})
+        assert not await dispatcher.run_once(now[0] + 86_400_000)
+        # 手动重试后照样有一轮自动重发
+        async with db.transaction() as tx:
+            await store.retry_in(tx, event, "library:default", view["revision"])
+        assert await dispatcher.run_once(now[0]) == 1
+        again = await store.get(event, "library:default")
+        assert again["state"] == "pending" and len(sends) == 14
+        due = (await db.fetchone("SELECT available_at_ms FROM mw_outbox WHERE event_id=?", (event,)))[0]
+        assert due - now[0] == 30_000
+    finally:
+        await db.close()
+
+
+async def test_a_test_push_reports_its_first_outcome_without_an_automatic_resend(tmp_path):
+    from services.media_workflows.jobs.delivery import OutboxDispatcher
+    from services.media_workflows.stores.outbox import OutboxStore
+
+    path = tmp_path / "outbox.db"
+    await apply_migrations(path)
+    db = await Db.open(path)
+    now, sends = [1000], []
+    config = SimpleNamespace(NOTIFIER_TYPES="telegram", TG_BOT_TOKEN="fixture", TG_CHAT_ID="test-chat")
+    sender = TrackedDelivery(lambda: config, call=_offline_telegram(sends, now))
+    store = OutboxStore(db, prepare=preparation(sender), clock=lambda: now[0])
+    dispatcher = OutboxDispatcher(store, sender.send_part)
+    try:
+        event = await seed(store, extra={"kind": "media.notification.test"})
+        assert await dispatcher.run_once(1000) == 1
+        view = await store.get(event, "library:default")
+        assert (view["state"], view["error"], view["actions"]["retry"]) == ("failed", {"code": "TELEGRAM_NETWORK_UNAVAILABLE"}, True)
+        assert not await dispatcher.run_once(10**12)
+        assert sends == [1000]
+    finally:
+        await db.close()
+
+
+async def test_unknown_outcome_is_resent_only_on_request(tmp_path):
+    from services.media_workflows.jobs.delivery import OutboxDispatcher
+    from services.media_workflows.stores.outbox import OutboxStore
+
+    path = tmp_path / "outbox.db"
+    await apply_migrations(path)
+    db = await Db.open(path)
+    calls = []
+    replies = iter([{"ok": False, "description": "ReadTimeout: timed out", "_status": 0, "_delivery_unknown": True}, {"ok": True, "result": {"message_id": 8}}])
+
+    async def send(method, **kwargs):
+        calls.append(kwargs["json_payload"]["text"])
+        return next(replies)
+
+    config = SimpleNamespace(NOTIFIER_TYPES="telegram", TG_BOT_TOKEN="fixture", TG_CHAT_ID="test-chat")
+    sender = TrackedDelivery(lambda: config, call=send)
+    store = OutboxStore(db, prepare=preparation(sender), clock=lambda: 1000)
+    dispatcher = OutboxDispatcher(store, sender.send_part)
+    try:
+        event = await seed(store)
+        assert await dispatcher.run_once(1000) == 1
+        view = await store.get(event, "library:default")
+        assert (view["state"], view["error"], view["actions"]) == ("unknown", {"code": "DELIVERY_OUTCOME_UNKNOWN"}, {"retry": False, "resend": True})
+        # 可能已经送到了：不自动重发，也不算「没发出去、可以放心重试」
+        assert not await dispatcher.run_once(10**12)
+        with pytest.raises(MediaWorkflowError) as unsafe:
+            async with db.transaction() as tx:
+                await store.retry_in(tx, event, "library:default", view["revision"])
+        assert unsafe.value.code == "DELIVERY_OUTCOME_UNKNOWN"
+        with pytest.raises(MediaWorkflowError) as stale:
+            async with db.transaction() as tx:
+                await store.resend_in(tx, event, "library:default", view["revision"] - 1)
+        assert stale.value.code == "REVISION_CONFLICT"
+        async with db.transaction() as tx:
+            queued = await store.resend_in(tx, event, "library:default", view["revision"])
+        assert (queued["state"], queued["error"], queued["actions"]) == ("pending", None, {"retry": False, "resend": False})
+        assert await dispatcher.run_once(1000) == 1
+        final = await store.get(event, "library:default")
+        assert (final["state"], final["parts"][0]["message_id"]) == ("sent", "8")
+        assert len(calls) == 2 and calls[0] == calls[1]
+        with pytest.raises(MediaWorkflowError) as finished:
+            async with db.transaction() as tx:
+                await store.resend_in(tx, event, "library:default", final["revision"])
+        assert finished.value.code == "ACTION_NOT_SUPPORTED"
     finally:
         await db.close()
