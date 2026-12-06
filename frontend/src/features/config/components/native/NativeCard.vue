@@ -20,7 +20,6 @@ withDefaults(defineProps<Props>(), {
   badge: '',
   badgeTone: 'idle',
   loading: false,
-  error: null,
 })
 defineEmits<{ retry: [] }>()
 </script>
