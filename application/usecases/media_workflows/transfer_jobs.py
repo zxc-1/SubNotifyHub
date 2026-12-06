@@ -279,6 +279,8 @@ class TransferCoordinator:
             if (prior is None or prior["state"] == "prepared") and subscription:
                 done, stage = await self._before_first_dispatch(claim, request, subscription, stage_key, native_receive=native_receive)
                 if done is not None:
+                    if (cleanup := await self._remove_stage(claim, request)) is not None:
+                        done = replace(done, result={**done.result, "staging_cleanup": cleanup})
                     return done
             if native_receive:
                 received = await self._native_receive(claim, request, subscription, stage, stage_key)
@@ -288,14 +290,15 @@ class TransferCoordinator:
             if (pending := self._pending_outcome(exc.code)) is None:
                 raise
             return pending
-        return await self._handled(claim, request, received, native_receive=native_receive)
+        cleanup = await self._remove_stage(claim, request)
+        return await self._handled(claim, request, received, native_receive=native_receive, cleanup=cleanup)
 
     async def _before_first_dispatch(self, claim: JobClaim, request: TransferRequest, subscription: dict, stage_key: str, *, native_receive: bool):
         """Return a finished outcome when inventory already satisfies the episodes, plus any staging directory resolved on the way."""
         stage = None
         if native_receive:
             prior_stage = await self.receipts.get(stage_key)
-            if prior_stage and prior_stage["state"] != "prepared":
+            if prior_stage and prior_stage["state"] in {"dispatched", "unknown"}:
                 # Resolve an earlier directory write before returning on another subscription's inventory.
                 stage = await self.staging.ensure(claim, stage_key, request.target_binding_id, request.target_parent_id)
         episodes = request.candidate.evidence.episodes
@@ -309,6 +312,8 @@ class TransferCoordinator:
         return None, stage
 
     async def _native_receive(self, claim: JobClaim, request: TransferRequest, subscription: dict, stage, stage_key: str) -> TransferReceipt:
+        if (ended := await self._ended_receive(request)) is not None:
+            return ended
         adapter = self.receive_factory(self.drive, self.jobs, self.receipts, self.secrets, claim)
         if stage is None:
             stage = await self.staging.ensure(claim, stage_key, request.target_binding_id, request.target_parent_id)
@@ -319,6 +324,42 @@ class TransferCoordinator:
             received = replace(received, target=target)
         return received
 
+    async def _ended_receive(self, request: TransferRequest) -> TransferReceipt | None:
+        """A receive that was rejected, or whose file was already moved out; its staging folder can be gone by now."""
+        key = request.operation_key
+        received = await self.receipts.get(key)
+        if received is not None and received["state"] == "rejected":
+            return TransferReceipt(key, "failed", None, None, (received["receipt"] or {}).get("error_code") or "SHARE_RECEIVE_NOT_DISPATCHED")
+        promoted = await self.receipts.get(f"{key}:promote")
+        if promoted is not None and promoted["state"] == "confirmed":
+            target = await self._promoted(read_entry(promoted["intent"]["entry"]), request.target_parent_id)
+            return TransferReceipt(key, "verified", None, target, None)
+        return None
+
+    async def _remove_stage(self, claim: JobClaim, request: TransferRequest) -> dict | None:
+        """Delete this transfer's staging folder once nothing of it is left there or can still land there.
+
+        None while there is no such folder or a receive into it is unsettled; otherwise whether the folder was removed,
+        or kept and why: it still holds something, the drive cannot remove it now, or the job may no longer send writes
+        (cancelled, timed out or lost its lease). Cleanup never changes how the transfer itself ended.
+        """
+        key = request.operation_key
+        stage = await self.receipts.get(f"{key}:stage")
+        if stage is None or stage["state"] != "confirmed":
+            return None
+        received, promoted = await self.receipts.get(key), await self.receipts.get(f"{key}:promote")
+        moved_out = promoted is not None and promoted["state"] == "confirmed"
+        if received is not None and received["state"] not in {"prepared", "rejected"} and not moved_out:
+            return None
+        try:
+            if await self.staging.remove_empty(claim, f"{key}:stage"):
+                return {"state": "removed"}
+            return {"state": "kept", "reason": "STAGING_DIRECTORY_NOT_EMPTY"}
+        except MediaWorkflowError as exc:
+            return {"state": "kept", "reason": exc.code}
+        except OSError:
+            return {"state": "kept", "reason": "UPSTREAM_ERROR"}
+
     def _pending_outcome(self, code: str) -> JobOutcome | None:
         if code == _UNKNOWN:
             return JobOutcome("reconciling", available_at_ms=self.jobs.clock() + _POLL_MS, code=code)
@@ -328,12 +369,15 @@ class TransferCoordinator:
             return JobOutcome("waiting_retry", available_at_ms=self.jobs.clock() + BUSY_WAIT_MS[code], code=code)
         return None
 
-    async def _handled(self, claim: JobClaim, request: TransferRequest, received: TransferReceipt, *, native_receive: bool) -> JobOutcome:
+    async def _handled(
+        self, claim: JobClaim, request: TransferRequest, received: TransferReceipt, *, native_receive: bool, cleanup: dict | None = None
+    ) -> JobOutcome:
+        staging = {"staging_cleanup": cleanup} if cleanup is not None else {}
         if received.state == "verified" and received.target:
             await self._record_verified(claim, request, received.target, native_receive=native_receive)
-            return JobOutcome("succeeded", {"operation_key": request.operation_key, "target": cloud_identity(received.target)})
+            return JobOutcome("succeeded", {"operation_key": request.operation_key, "target": cloud_identity(received.target), **staging})
         if received.state in {"failed", "cancelled"}:
-            return JobOutcome(received.state, code=received.error_code)
+            return JobOutcome(received.state, {"operation_key": request.operation_key, **staging} if staging else None, code=received.error_code)
         if received.state == "unknown":
             return JobOutcome("reconciling", available_at_ms=self.jobs.clock() + _POLL_MS, code=received.error_code)
         return JobOutcome("waiting_external", available_at_ms=self.jobs.clock() + _POLL_MS)

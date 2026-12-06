@@ -136,7 +136,13 @@ class Organizer(ReplacementOperations):
         unresolved, first_error = await self._apply_pending(claim, plan)
         if unresolved is not None:
             return unresolved
+        stages = await self._remove_stages(claim, plan)
         result = await self._results(plan)
+        if stages is not None:
+            unknown = stages.pop("unknown")
+            result["staging_cleanup"] = stages
+            if unknown:
+                return JobOutcome("reconciling", result, code=_UNKNOWN)
         if first_error:
             state = "partial_success" if result["counts"]["confirmed_files"] else "failed"
             return JobOutcome(state, result, code=first_error)
@@ -336,6 +342,62 @@ class Organizer(ReplacementOperations):
             return "unknown"
         run.removed = True
         return None
+
+    async def _remove_stages(self, claim: JobClaim, plan: dict) -> dict | None:
+        """Delete the staging folders this plan made for its copies once nothing is left in them; None when it made none."""
+        rows = await self.db.fetchall(
+            """SELECT r.receipt_json FROM mw_plan_actions a JOIN mw_operation_receipts r ON r.operation_key=a.operation_key
+               WHERE a.plan_id=? AND a.kind='mkdir' AND json_type(a.after_json,'$.staging')='true' AND r.state='confirmed'
+               ORDER BY a.ordinal""",
+            (plan["plan_id"],),
+        )
+        if not rows:
+            return None
+        counts = {"removed": 0, "kept": 0, "unknown": 0}
+        for row in rows:
+            counts[await self._remove_stage(claim, json.loads(row["receipt_json"])["entry"])] += 1
+        return counts
+
+    async def _remove_stage(self, claim: JobClaim, stage: dict) -> str:
+        """Whether one staging folder was removed, is "unknown" while a sent delete is not read back yet, or is "kept":
+        it still holds something, was changed since the plan made it, cannot be read now, or the drive cannot delete.
+
+        Nothing is sent before the folder is read back as unchanged and empty, so a failed read never fails the plan.
+        """
+        binding, identifier = stage["binding_id"], stage["file_id"]
+        key = f"{claim.job_id}:stage-cleanup:{identifier}"
+        receipt = await self.receipts.get(key)
+        if receipt is not None and receipt["state"] == "confirmed":
+            return "removed"
+        if receipt is not None and receipt["state"] in {"dispatched", "unknown"}:
+            return "removed" if await self._confirm_removed_directory(claim, key, stage) else "unknown"
+        delete = getattr(self.drive, "delete", None)
+        if delete is None:
+            return "kept"
+        try:
+            current = await self.drive.stat(binding, identifier)
+            occupied = await self._has_entries(binding, identifier)
+        except MediaWorkflowError as exc:
+            if exc.code in _FENCE_ERRORS:
+                raise
+            return "removed" if exc.code == "NOT_FOUND" else "kept"
+        except OSError:
+            return "kept"
+        if occupied or any(value != stage[field] for field, value in directory_identity(current).items()):
+            return "kept"
+        async with self.db.transaction() as tx:
+            await self.jobs.checkpoint_in(tx, claim, "stage_cleanup", {"state": "running"})
+            await self.receipts.prepare_in(tx, key, claim.job_id, "stage_cleanup", "organization.remove_stage", stage, identifier)
+        await self.receipts.mark_dispatched(claim, key)
+        try:
+            await delete(binding, identifier, key)
+        except MediaWorkflowError as exc:
+            if exc.code in _FENCE_ERRORS:
+                raise
+        except OSError:
+            # The delete may have taken effect anyway; the read-back below decides the outcome.
+            pass
+        return "removed" if await self._confirm_removed_directory(claim, key, stage) else "unknown"
 
     async def _has_entries(self, binding: str, identifier: str) -> bool:
         async for _ in directory_entries(self.drive, binding, identifier):
@@ -582,7 +644,7 @@ class Organizer(ReplacementOperations):
                     unresolved = True
         cleanup_receipts = await self.db.fetchall(
             """SELECT operation_key,intent_json FROM mw_operation_receipts WHERE job_id=?
-               AND kind IN ('organization.remove_source_dir','organization.remove_source_file')
+               AND kind IN ('organization.remove_source_dir','organization.remove_source_file','organization.remove_stage')
                AND state IN ('unknown','dispatched')""",
             (claim.job_id,),
         )

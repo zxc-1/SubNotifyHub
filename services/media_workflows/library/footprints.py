@@ -23,7 +23,9 @@ type Footprint = frozenset[Key]
 # Writes outside the cloud tree: STRM files on local disk, and the 115 recycle bin, which is no directory of the tree.
 _LOCAL_KINDS = frozenset({"write_strm", "relocate_strm", "remove_strm", "strm.convert", "cloud_recycle_bin_clear"})
 # The recorded intent is the identity of the one entry the operation deletes.
-_DELETED_ENTRY_KINDS = frozenset({"organization.remove_source_dir", "organization.remove_source_file", "organization.replace_old", "emby.cloud_delete"})
+_DELETED_ENTRY_KINDS = frozenset(
+    {"organization.remove_source_dir", "organization.remove_source_file", "organization.remove_stage", "organization.replace_old", "emby.cloud_delete"}
+)
 _NAMED_MKDIR_KINDS = frozenset({"staging.mkdir", "playback.root.mkdir"})
 # A downloaded or rapid-uploaded batch lands under names that are only known afterwards.
 _UNNAMED_WRITE_KINDS = frozenset({"offline.add", "rapid.transfer"})

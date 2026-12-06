@@ -86,6 +86,11 @@ SEASON = _file("season", "show", "Season 1", is_dir=True)
         ),
         ("share.destination.mkdir", {"binding_id": "b", "kind": "mkdir", "parent_id": "root", "name": "Show"}, {slot("root", "Show")}),
         ("organization.remove_source_dir", SEASON, {entry("season"), slot("show", "Season 1"), listing("season")}),
+        (
+            "organization.remove_stage",
+            _file("stage", "show", "_mw_stage_0123", is_dir=True),
+            {entry("stage"), slot("show", "_mw_stage_0123"), listing("stage")},
+        ),
         ("organization.remove_source_file", {**EPISODE, "relative_path": "x"}, {entry("ep"), slot("show", EPISODE["name"])}),
         ("organization.replace_old", EPISODE, {entry("ep"), slot("show", EPISODE["name"])}),
         ("emby.cloud_delete", {**EPISODE, "pickcode": "p"}, {entry("ep"), slot("show", EPISODE["name"])}),

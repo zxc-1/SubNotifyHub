@@ -14,13 +14,14 @@
 | C3 | `fix/native-media-recognition` | 问题 7（生活事件）、8（集号写法） |
 | C4 | `fix/native-media-delivery` | 问题 5（Emby 回调）、6（通知重发） |
 | C5 | `fix/native-media-cloud-receipts` | 问题 9：结果不明只挡同一路径、自动再核对、人工重新核对和确认没做成 |
-| C6 | `fix/native-media-share-transfers` | 同一分享合并转存、删空暂存目录 |
+| C6 | `fix/native-media-staging-cleanup` | 订阅转存、复制整理用完的暂存目录删掉 |
+| C7 | `fix/native-media-share-transfers` | 同一分享的文件合并成一次转存 |
 | D1 | `feat/native-media-runtime-services` | Emby 代理随主服务启动；清理任务定时跑；任务中心不依赖原生就绪；STRM 任务扩展名可配 |
 | D2 | 待定 | re0 / 点 115 接口模式和积分解锁、网页搜索模式：先查清能不能在容器里用再定 |
 | E | 不开 PR | 真实环境验收（设计文档「验收」一节） |
 | B | `refactor/drop-mediahelp-integration` | 删 MediaHelp 老接入和双后端开关；和前端会话同步发 |
 
-C1–C6 互相不改同一个文件时各自从 main 开；撞文件就等前一个合并后再开。
+C1–C7 互相不改同一个文件时各自从 main 开；撞文件就等前一个合并后再开。
 
 ## PR A 步骤
 

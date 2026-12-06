@@ -144,8 +144,9 @@ async def test_quality_replacement_retains_protected_versions_or_reconciles_once
             nonlocal hidden
             attempted.append(identifier)
             await original_delete(binding, identifier, key)
-            hidden = True
-            raise OSError("reply lost")
+            if identifier == "old":
+                hidden = True
+                raise OSError("reply lost")
 
         async def stat(binding, identifier):
             nonlocal hidden
@@ -158,14 +159,20 @@ async def test_quality_replacement_retains_protected_versions_or_reconciles_once
         _, receipt = await confirmer.execute(_CONTEXT, "execute", plan_id, expected_revision=1, digest=plan["digest"])
         assert await runner.run_once()
         done = await jobs.get(receipt["job_id"])
+        # The copy's own staging folder is removed once the copy has left it, before any old version is touched.
+        stages = [
+            row[0]
+            for row in await db.fetchall("SELECT json_extract(intent_json,'$.file_id') FROM mw_operation_receipts WHERE kind='organization.remove_stage'")
+        ]
+        assert len(stages) == 1
         if change == "lost-reply":
             assert done["state"] == "reconciling", done
             assert await runner.run_once()
             assert await runner.run_once()
             assert (await jobs.get(receipt["job_id"]))["state"] == "succeeded"
-            assert attempted == ["old"]
+            assert attempted == [*stages, "old"]
         else:
-            assert done["state"] == "partial_success" and not attempted, done
+            assert done["state"] == "partial_success" and attempted == stages, done
             assert ("binding", "old") in drive.entries
     finally:
         await db.close()

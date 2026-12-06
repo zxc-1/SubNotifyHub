@@ -31,6 +31,7 @@ from services.media_workflows.jobs.step_labels import maintenance_operation_labe
         ("cleanup_claim:1", "登记待清理的第 2 个文件"),
         ("playroot:job-1:0", "创建第 1 级播放目录"),
         ("delete_stage_cid", "删除播放暂存目录"),
+        ("stage_cleanup", "删除整理用的暂存目录"),
         ("delete_cid", "删除播放副本"),
         ("subscription:sub-1", "运行订阅"),
         ("send:1", "发送消息"),

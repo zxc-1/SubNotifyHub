@@ -85,6 +85,11 @@ async def test_source_cleanup_follows_frozen_move_and_preserves_changed_contents
             assert ("binding", "source") not in drive.entries
             assert [c[2] for c in drive.calls if c[0] == "delete"] == ["source"]
             assert (await db.fetchone("SELECT state FROM mw_operation_receipts WHERE kind='organization.remove_source_dir'"))[0] == "confirmed"
+        elif case == "copy":
+            # Copy mode keeps the source; the only delete is the plan's own staging folder once the copy has left it.
+            stage = await db.fetchone("SELECT json_extract(intent_json,'$.file_id') FROM mw_operation_receipts WHERE kind='organization.remove_stage'")
+            assert ("binding", "source") in drive.entries and [c[2] for c in drive.calls if c[0] == "delete"] == [stage[0]]
+            assert not any(entry.name.startswith("_mw_stage_") for entry in drive.entries.values())
         else:
             assert ("binding", "source") in drive.entries and not [c for c in drive.calls if c[0] == "delete"]
     finally:

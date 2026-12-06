@@ -36,6 +36,7 @@ _NAMES = {
     "receive": "转存",
     "organization_binding": "占用整理用的网盘账号",
     "source_cleanup": "清理源文件",
+    "stage_cleanup": "删除整理用的暂存目录",
     # 获取资源
     "transfer": "秒传",
     "promote": "移到目标目录",
