@@ -100,8 +100,14 @@ describe('NativeAccountsCard', () => {
   it('没有账号时写明凭据从哪来，可以直接添加', async () => {
     const { w } = setup([])
     await flushPromises()
-    expect(w.text()).toContain('还没有 115 账号')
-    expect(w.text()).toContain('上面的 115 Cookie')
+    expect(w.get('.na-empty').text()).toBe(
+      '还没有 115 账号。先配好上面的 115 Cookie，再在下面起个名字添加。',
+    )
+    // 中文和 115、Cookie 之间留空格，和别处的写法一致
+    expect(w.get('.native-card h3').text()).toBe('原生媒体用的 115 账号')
+    expect(w.get('.native-card-desc').text()).toContain(
+      '添加和核对时用上面的 115 Cookie 确认是哪个账号',
+    )
   })
 
   it('添加：名字必填；只带网盘和名字；加好以后列出来', async () => {

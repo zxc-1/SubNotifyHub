@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // features/config/components/FieldChoice.vue —— 枚举字段的分段单选
 // 默认：选项 ≤4 是等宽分段、选中块滑动；更多时换成可换行的选项块。variant="chips" 是一排胶囊。
+// 正好 4 个时手机上排成两行两列（不滑动），一行塞 4 个会把「官方接口」这类选项名折成两行。
 // 下方的说明跟着当前选中项变（option.desc），没有时用 hint。
 // 当前值不在选项里时原样显示为一个额外选项，不改写数据。
 // 给了 modelValue 时是 v-model 用法（原生卡片的草稿）：按它显示，选了只发 update:modelValue，
@@ -64,6 +65,7 @@ const items = computed<ChoiceOption[]>(() => {
 
 const activeIndex = computed(() => items.value.findIndex((o) => o.value === value.value))
 const segmented = computed(() => !chips.value && items.value.length <= 4)
+const quad = computed(() => segmented.value && items.value.length === 4)
 const rowDesc = computed(() => items.value[activeIndex.value]?.desc || props.hint || '')
 
 function pick(v: string): void {
@@ -96,7 +98,7 @@ function onKeydown(e: KeyboardEvent): void {
     <div
       ref="groupRef"
       class="cfg-choice"
-      :class="{ chips, segmented, wrap: !chips && !segmented, disabled }"
+      :class="{ chips, segmented, quad, wrap: !chips && !segmented, disabled }"
       role="radiogroup"
       :aria-labelledby="`${id}__label`"
       :data-field="id"
@@ -242,6 +244,21 @@ function onKeydown(e: KeyboardEvent): void {
   .cfg-choice-hint {
     white-space: normal;
     text-align: center;
+  }
+  .cfg-choice.quad {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .cfg-choice.quad .cfg-choice-thumb {
+    display: none;
+  }
+  .cfg-choice.quad .cfg-choice-item {
+    padding: 6px 8px;
+    border: 1px solid transparent;
+  }
+  .cfg-choice.quad .cfg-choice-item.active {
+    background: var(--surface-3);
+    border-color: var(--border-strong);
   }
 }
 </style>

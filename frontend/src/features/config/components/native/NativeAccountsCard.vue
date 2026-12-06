@@ -11,6 +11,7 @@ import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
 import type { CloudAccountView, CloudProvider } from '@/types/media'
 import NativeCard from './NativeCard.vue'
 import { accountState, credentialHint } from './cloudAccountsView'
+import { spaceCjk } from './nativeText'
 import { useCloudAccounts } from './useCloudAccounts'
 
 const props = defineProps<{ providers: CloudProvider[] }>()
@@ -22,9 +23,14 @@ const only115 = computed(() => props.providers.length === 1 && props.providers[0
 const source = computed(() =>
   only115.value ? credentialHint('pan115') : `秒传里配的${names.value}凭据`,
 )
-const desc = computed(
-  () =>
+const title = computed(() => spaceCjk(`原生媒体用的${names.value}账号`))
+const desc = computed(() =>
+  spaceCjk(
     `订阅、STRM、整理把文件存进这些账号。账号不另存凭据：添加和核对时用${source.value}确认是哪个账号，换了凭据以后点「核对」确认还是同一个账号。`,
+  ),
+)
+const empty = computed(() =>
+  spaceCjk(`还没有${names.value}账号。先配好${source.value}，再在下面起个名字添加。`),
 )
 const dirOf = (a: CloudAccountView) => ({ binding_id: a.binding_id, root_id: a.default_root_id })
 const canDefault = (a: CloudAccountView) => a.enabled && a.state === 'verified' && !a.is_default
@@ -35,15 +41,13 @@ onMounted(() => void cards.load())
 
 <template>
   <NativeCard
-    :title="`原生媒体用的${names}账号`"
+    :title="title"
     :desc="desc"
     :loading="loading && accounts.length === 0 && !loadError"
     :error="accounts.length === 0 ? loadError : null"
     @retry="cards.load()"
   >
-    <p v-if="accounts.length === 0" class="na-empty">
-      还没有 {{ names }} 账号。先配好{{ source }}，再在下面起个名字添加。
-    </p>
+    <p v-if="accounts.length === 0" class="na-empty">{{ empty }}</p>
     <ul v-else class="na-list">
       <li v-for="a in accounts" :key="a.binding_id" class="na-row" :data-account="a.binding_id">
         <div class="na-head">

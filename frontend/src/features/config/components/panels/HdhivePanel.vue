@@ -11,8 +11,8 @@
 // 开启和关闭都要重启服务。调度方式、时间窗口和 Cron 保存时由后端校验（services/admin_config/env_codec.py），
 // 无效就保存失败；运行时才发现无效（例如手改了 .env）时，每 10 分钟报错重试，改对后不用重启。
 // TG Bot 解锁资源用账号列表里第一个有用户名和密码的账号（tg_bot/features/hdhive/auth.py）。
-// 原生媒体后端可用时自动签到下面多一块「资源搜索」：原生订阅怎么搜 HDHive（搜索方式、解锁预算），
-// 和官方接口的授权应用、账号授权（OAuth）。
+// 原生媒体后端可用时自动签到下面多一块「订阅搜索」：原生订阅怎么搜 HDHive（搜索方式、解锁预算），
+// 和官方接口的授权应用、账号授权（OAuth）。不叫「资源搜索」：那是集成总线里管全局搜索来源的面板（P2c）。
 // 它和上面的签到账号是两回事（设计 6.6、第 10 节风险 6），分区标题和说明写清楚。
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -867,7 +867,7 @@ onBeforeUnmount(() => {
 
       <section v-if="native" class="svc-section hd-native" data-role="re0-native">
         <div class="svc-section-head">
-          <span class="svc-section-title">资源搜索</span>
+          <span class="svc-section-title">订阅搜索</span>
           <span class="svc-section-meta">原生媒体后端 · 和上面的签到账号是两回事</span>
         </div>
         <NativeRe0SearchCard />
@@ -1419,5 +1419,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+/* 订阅搜索的两张原生卡片上下排，间距和签到账号卡片（.hd-grid）一样 */
+.hd-native > .native-card + .native-card {
+  margin-top: 12px;
 }
 </style>

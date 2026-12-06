@@ -349,4 +349,17 @@ describe('FieldChoice 的 v-model 用法', () => {
     await w.setProps({ modelValue: 'web' })
     expect(w.get('[aria-checked="true"]').text()).toBe('网页')
   })
+
+  it('正好四个选项的分段控件带 quad（窄屏排成两行两列）；别的个数和胶囊不带', () => {
+    const options = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ value: `v${i}`, label: `选项${i}` }))
+    const group = (n: number, variant?: 'chips') =>
+      mount(FieldChoice, {
+        props: { id: 'x', label: '方式', options: options(n), modelValue: 'v0', variant },
+        global: { plugins: [pinia], provide: { [API_KEY as symbol]: new ApiClient() } },
+      }).get('[role="radiogroup"]')
+    expect([2, 3, 4, 5].map((n) => group(n).classes('quad'))).toEqual([false, false, true, false])
+    expect(group(4).classes('segmented')).toBe(true)
+    expect(group(4, 'chips').classes('quad')).toBe(false)
+  })
 })

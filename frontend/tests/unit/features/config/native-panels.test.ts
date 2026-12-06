@@ -103,11 +103,13 @@ describe('网盘账号卡片放在哪', () => {
   })
 })
 
-describe('HDHive 面板的资源搜索', () => {
+describe('HDHive 面板的订阅搜索', () => {
   it('搜索方式和官方接口授权两张卡片，写明和签到账号是两回事，共用一次配置读取', async () => {
     const { w, calls } = mountPanel(HdhivePanel, NATIVE)
     await flushPromises()
     const section = w.get('[data-role="re0-native"]')
+    // 不叫「资源搜索」：那是集成总线里管全局搜索来源的面板
+    expect(section.get('.svc-section-title').text()).toBe('订阅搜索')
     expect(section.findAll('.native-card h3').map((h) => h.text())).toEqual([
       '原生订阅搜 HDHive',
       'HDHive 官方接口授权',

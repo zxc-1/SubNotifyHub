@@ -6,6 +6,7 @@
 // 应用 ID、回调地址、密钥、站点任一项变了，已授权的账号都要重新授权（RE0_APPLICATION_CHANGED）。
 import type { Re0Account } from '@/types/media'
 import { reasonText } from './nativeText'
+import { re0EffectiveMode, type Re0Saved } from './re0View'
 import type { SectionErrors, SectionOptions } from './useConfigSection'
 
 export interface Re0AppDraft {
@@ -100,6 +101,39 @@ export function accountLine(account: Re0Account, hasChallenge: boolean): string 
     case 'error':
       return `用不了：${reason ?? '原因不明'}`
   }
+}
+
+export interface OAuthNote {
+  role: 'unverified' | 'auto-api'
+  text: string
+}
+
+/**
+ * 授权卡片上的提醒，一次最多一条。官方接口没核实（当前发行版）时，按 HDHive 现在实际走的方式说搜不搜得了；
+ * 「自动」又没配 Bot 用户名时，应用 ID、回调地址、密钥填了任何一项就改走官方接口（search_sites.py 里官方接口
+ * 要授权好了才能搜），应用没配好以前先说一声，免得配着配着 HDHive 就搜不了了。
+ */
+export function oauthNote(
+  account: Re0Account | null,
+  re0: Re0Saved | null | undefined,
+): OAuthNote | null {
+  if (account?.reason === 'SEARCH_PROTOCOL_UNVERIFIED') {
+    return {
+      role: 'unverified',
+      text:
+        re0EffectiveMode(re0) === 'api'
+          ? '官方接口要等以后的版本才能授权。现在 HDHive 走的是官方接口，搜不了；要搜就把上面的搜索方式改成「网页」或「Telegram Bot」。'
+          : '官方接口要等以后的版本才能授权；应用信息先存着，不影响现在的搜索。',
+    }
+  }
+  const auto = (re0?.access_mode ?? 'auto') === 'auto' && !re0?.bot_username
+  if (account?.state === 'unconfigured' && auto) {
+    return {
+      role: 'auto-api',
+      text: '搜索方式是「自动」时，这里应用 ID、回调地址、密钥填了任何一项，HDHive 就改走官方接口，授权好以前搜不了。',
+    }
+  }
+  return null
 }
 
 export const canAuthorize = (account: Re0Account) =>

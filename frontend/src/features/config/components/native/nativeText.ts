@@ -6,8 +6,7 @@ import { codeTitle } from '@/api/media/errors'
 
 const REASONS: Record<string, string> = {
   SEARCH_AUTH_REQUIRED: '搜索来源要先登录或授权',
-  SEARCH_PROTOCOL_UNVERIFIED:
-    '这个站的官方接口还没核实（当前版本没登记可用的接口地址），暂时用不了',
+  SEARCH_PROTOCOL_UNVERIFIED: '这个站的官方接口还没核实（当前版本没登记可用的接口地址）',
   SEARCH_SDK_REQUIRED: '要先绑定官方 SDK',
   SEARCH_NOT_CONFIGURED: '还没配置',
   CREDENTIAL_UNAVAILABLE: '缺少可用的凭据',
@@ -20,4 +19,11 @@ const REASONS: Record<string, string> = {
 export function reasonText(code: string | null | undefined): string | null {
   if (!code) return null
   return REASONS[code] ?? codeTitle(code) ?? code
+}
+
+/** 拼出来的句子里，汉字和英文、数字挨着时补一个空格（「用的 115 账号」）；标点两边不动 */
+export function spaceCjk(text: string): string {
+  return text
+    .replace(/(\p{Script=Han})([A-Za-z0-9])/gu, '$1 $2')
+    .replace(/([A-Za-z0-9])(\p{Script=Han})/gu, '$1 $2')
 }

@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive, ref } from 'vue'
 
 const isDirty = ref(false)
@@ -128,6 +128,13 @@ const PANEL_STUBS = {
 }
 
 describe('ConfigPage', () => {
+  // ConfigPage 引着整个配置页（十个面板和各自的原生卡片），第一次 import 要现编译，单跑这个文件就要 2 秒多；
+  // 全量并行跑时 CPU 忙，算在第一个用例头上会超过 5 秒的上限。先在这里加载一次（钩子单给 30 秒），
+  // 用例里的 import 都走缓存。不能改成文件顶上的静态 import：vi.mock 的工厂要用下面才定义的 mockStore。
+  beforeAll(async () => {
+    await import('@/features/config/ConfigPage.vue')
+  }, 30_000)
+
   beforeEach(() => {
     vi.clearAllMocks()
     isDirty.value = false

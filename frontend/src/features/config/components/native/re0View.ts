@@ -1,21 +1,37 @@
 // features/config/components/native/re0View.ts —— HDHive 面板原生卡片的显示规则（设计 6.6「HDHive」）
 // 后端：services/media_workflows/config.py 的 Re0Config（access_mode、bot_username、client_id、
 // redirect_uri、unlock），运行手册「点115、re0 与 Telegram 搜索」。搜索方式：
-//   auto：配了 Bot 用户名先走 Bot；只有配了官方接口的应用或授权才走接口；否则打开网页搜。
+//   auto：配了 Bot 用户名先走 Bot；应用 ID、回调地址、密钥填了任何一项走官方接口；否则打开网页搜。
 //   web：打开 re0 的普通搜索页；要登录或真人验证时在运行后端的电脑上用浏览器处理（要图形界面）。
 //   telegram_bot：用「Telegram 用户账号」登录后向 Bot 搜（不填用户名就是 HDHiveBot）。
 //   api：官方开放接口 + OAuth 授权，能按积分解锁；当前发行版没登记核实过的接口地址，配好也用不了。
 import type { ChoiceOption } from '../FieldChoice.vue'
 import { reasonText } from './nativeText'
-import type { SearchSourceStatus } from '@/types/media'
+import type { Re0Config, SearchSourceStatus } from '@/types/media'
 import type { SectionErrors, SectionOptions } from './useConfigSection'
+
+/** 存着的 search.re0 里决定实际搜索方式的几项（配置里可能整块没有） */
+export type Re0Saved = Partial<
+  Pick<Re0Config, 'access_mode' | 'bot_username' | 'client_id' | 'redirect_uri' | 'credential_ref'>
+>
+
+/**
+ * HDHive 实际走哪种方式，和后端 SearchConfig.site_access_mode 一样：选了网页、Telegram Bot、官方接口
+ * 就是那个；「自动」时配了 Bot 用户名走 Bot，应用 ID、回调地址、密钥填了任何一项走官方接口，都没有走网页。
+ */
+export function re0EffectiveMode(re0: Re0Saved | null | undefined): 'web' | 'telegram_bot' | 'api' {
+  const mode = re0?.access_mode
+  if (mode === 'web' || mode === 'telegram_bot' || mode === 'api') return mode
+  if (re0?.bot_username) return 'telegram_bot'
+  return re0?.client_id || re0?.redirect_uri || re0?.credential_ref ? 'api' : 'web'
+}
 
 export const ACCESS_MODES: ChoiceOption[] = [
   {
     value: 'auto',
     label: '自动',
     hint: '按配置挑',
-    desc: '配了 Bot 用户名就先问 Bot；配了官方接口的应用才走接口；都没有就打开网页搜。',
+    desc: '配了 Bot 用户名就先问 Bot；没配 Bot、但下面授权卡片里的应用 ID、回调地址、密钥填了任何一项，就走官方接口；都没有就打开网页搜。',
   },
   {
     value: 'web',
@@ -116,7 +132,7 @@ export function re0SourceLine(source: SearchSourceStatus | undefined): SourceLin
   if (!source.in_plan || !source.enabled) {
     const where = source.in_plan ? '在搜索来源里关着' : '没在搜索来源里'
     return {
-      text: `${where}：订阅不会搜 HDHive，要先在「资源搜索」里打开它`,
+      text: `${where}：订阅不会搜 HDHive，要先在集成总线的「资源搜索」面板里打开它`,
       tone: 'idle',
       url: null,
     }

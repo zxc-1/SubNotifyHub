@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // features/config/components/native/NativeRe0OAuthCard.vue —— HDHive 面板：官方接口授权（设计 6.6「HDHive」）
-// 只有「官方接口」搜索方式（或「自动」时配好了应用）用得到。三块各存各的：
+// 只有「官方接口」搜索方式（或「自动」时填了应用的任何一项）用得到。三块各存各的：
 //   授权应用：应用 ID、回调地址存在全局配置的 search.re0（useConfigSection，和别的原生卡片共用版本号）；
 //   应用密钥：凭据接口，配置里只留引用，界面上看不到原文；
 //   授权账号：发起 → 用户在 HDHive 同意 → 贴回跳转地址 → 已授权，可以断开（useRe0OAuth.ts）。
@@ -17,6 +17,7 @@ import {
   accountLine,
   canAuthorize,
   canDisconnect,
+  oauthNote,
   re0AppSection,
 } from './re0OAuthView'
 import { useConfigSection } from './useConfigSection'
@@ -48,9 +49,19 @@ const {
 
 const badge = computed(() => (account.value ? ACCOUNT_BADGE[account.value.state] : null))
 const line = computed(() => (account.value ? accountLine(account.value, !!challenge.value) : ''))
-const unverified = computed(() => account.value?.reason === 'SEARCH_PROTOCOL_UNVERIFIED')
+// 按存着的搜索方式说：同一页的搜索卡片存了新的方式，这里跟着换
+const note = computed(() => oauthNote(account.value, store.values?.search?.re0))
 const showAuthorize = computed(
   () => !!account.value && canAuthorize(account.value) && !challenge.value,
+)
+// 「授权账号」这一块只在有事可做时出现；没配应用、接口没核实时，为什么授权不了上面的状态行已经写了
+const showAccount = computed(
+  () =>
+    showAuthorize.value ||
+    (!!account.value && canDisconnect(account.value)) ||
+    !!challenge.value ||
+    !!accountPending.value ||
+    !!accountMessage.value,
 )
 const authorizeLabel = computed(() =>
   account.value?.state === 'disconnected' ? '去授权' : '重新授权',
@@ -88,10 +99,7 @@ onMounted(() => void acct.load())
     <p class="native-status" data-role="re0-account" :data-tone="badge?.tone ?? 'idle'">
       {{ line }}
     </p>
-    <CfgNote v-if="unverified" tone="warn" data-role="unverified">
-      后端还没登记核实过的 HDHive 接口地址，官方接口暂时用不了：应用可以先配好，授权要等以后的版本。
-      现在要搜 HDHive，把上面的搜索方式改成「网页」或「Telegram Bot」。
-    </CfgNote>
+    <CfgNote v-if="note" tone="warn" :data-role="note.role">{{ note.text }}</CfgNote>
 
     <div class="ro-block" data-role="app">
       <h4 class="ro-sub">授权应用</h4>
@@ -216,7 +224,7 @@ onMounted(() => void acct.load())
       <p v-if="secretMessage" class="native-msg" role="alert">{{ secretMessage }}</p>
     </div>
 
-    <div class="ro-block" data-role="account">
+    <div v-if="showAccount" class="ro-block" data-role="account">
       <h4 class="ro-sub">授权账号</h4>
       <div v-if="showAuthorize || (account && canDisconnect(account))" class="ro-actions">
         <button

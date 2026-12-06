@@ -7,6 +7,7 @@ import { createPinia } from 'pinia'
 import { ApiClient } from '@/api/client'
 import { API_KEY } from '@/composables/useApi'
 import ForwardPanel from '@/features/config/components/panels/ForwardPanel.vue'
+import ServiceRail from '@/features/config/components/ServiceRail.vue'
 import { useConfigStore } from '@/features/config/store'
 import { makeCapabilities } from '../../../fixtures/media/jobs'
 import { fail, ok, routeFetch, type Handler } from './native-fetch'
@@ -85,6 +86,10 @@ describe('Forward / Rex 面板：原生订阅后端', () => {
     expect(section(w, 'Rex 会话').text()).toContain(
       '原生模式下 Rex 用本项目的管理员账号登录，不用上面的 MediaHelp 账号',
     )
+    // 缓存、季度过滤、调试接口在原生模式下照样生效（forward_bridge/sub_cache.py），只是没有上游账号了
+    expect(w.get('.fwd-shared .cfg-section-desc').text()).toBe(
+      'Forward 与 Rex 共用订阅缓存和季度设置。',
+    )
   })
 
   it('订阅后端还是 MediaHelp、原生后端没部署或关着：面板和原来一样', async () => {
@@ -103,6 +108,44 @@ describe('Forward / Rex 面板：原生订阅后端', () => {
       expect(w.findAll('button').some((b) => b.text().includes('测试 MediaHelp'))).toBe(true)
       expect(section(w, '上游 MediaHelp').get('summary').text()).toBe('上游 MediaHelp')
       expect(section(w, 'Rex 会话').text()).not.toContain('原生模式下')
+      expect(w.get('.fwd-shared .cfg-section-desc').text()).toBe(
+        'Forward 与 Rex 共用上游账号、订阅缓存和季度设置。',
+      )
+    }
+  })
+})
+
+describe('左侧服务列表里 Forward / Rex 的副标题', () => {
+  async function mountRail(capabilities: Handler) {
+    routeFetch(fetchMock, { 'GET /api/media/capabilities': capabilities })
+    const pinia = createPinia()
+    const w = mount(ServiceRail, {
+      global: { plugins: [pinia], provide: { [API_KEY as symbol]: new ApiClient() } },
+    })
+    const store = useConfigStore(pinia)
+    cleanup.push(() => {
+      w.unmount()
+      store.dispose()
+    })
+    await flushPromises()
+    return (id: string) => w.get(`[data-service="${id}"] .svc-meta`).text()
+  }
+
+  it('原生订阅后端：和面板标题一样写原生媒体后端，不再写 MediaHelp；别的服务不变', async () => {
+    const subtitle = await mountRail(() => ok(makeCapabilities()))
+    expect(subtitle('forward')).toBe('共享订阅 · 原生媒体后端 · 客户端接入')
+    expect(subtitle('emby')).toBe('媒体库 · 封面 · 首页')
+    expect(subtitle('hdhive')).toBe('账号 · 自动签到')
+  })
+
+  it('订阅后端还是 MediaHelp、原生后端没部署或关着：照旧写 MediaHelp', async () => {
+    const handlers: Handler[] = [
+      () => ok(makeCapabilities({ subscription_backend: 'mediahelp' })),
+      () => fail('NOT_FOUND', 'Not Found', 404),
+      () => ok(makeCapabilities({ enabled: false })),
+    ]
+    for (const handler of handlers) {
+      expect((await mountRail(handler))('forward')).toBe('共享订阅 · MediaHelp · 客户端接入')
     }
   })
 })

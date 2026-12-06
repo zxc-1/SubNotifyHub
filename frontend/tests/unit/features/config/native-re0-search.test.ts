@@ -1,4 +1,4 @@
-// HDHive 面板的「资源搜索」卡片：搜索方式、Bot 用户名、解锁预算（PATCH /config 的 search.re0），
+// HDHive 面板「订阅搜索」里的搜索方式卡片：搜索方式、Bot 用户名、解锁预算（PATCH /config 的 search.re0），
 // 和现在能不能搜（GET /search/sources 里 re0 那一行）。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -7,7 +7,11 @@ import { ApiClient } from '@/api/client'
 import { API_KEY } from '@/composables/useApi'
 import { useToast } from '@/composables/useToast'
 import NativeRe0SearchCard from '@/features/config/components/native/NativeRe0SearchCard.vue'
-import { re0SearchSection, type Re0SearchDraft } from '@/features/config/components/native/re0View'
+import {
+  re0EffectiveMode,
+  re0SearchSection,
+  type Re0SearchDraft,
+} from '@/features/config/components/native/re0View'
 import type { ConfigView, MediaConfig } from '@/types/media'
 import { makeConfigView } from '../../../fixtures/media/settings'
 import { fail, ok, routeFetch, writes, type Handler } from './native-fetch'
@@ -146,12 +150,42 @@ describe('re0SearchSection', () => {
   })
 })
 
+describe('re0EffectiveMode：HDHive 实际走哪种方式（和后端 site_access_mode 一样）', () => {
+  it('选了网页、Telegram Bot、官方接口就是那个，配了什么都不影响', () => {
+    const app = { client_id: 'snh-app', bot_username: 'MyHiveBot', credential_ref: 'sec_ref' }
+    expect(re0EffectiveMode({ access_mode: 'web', ...app })).toBe('web')
+    expect(re0EffectiveMode({ access_mode: 'telegram_bot' })).toBe('telegram_bot')
+    expect(re0EffectiveMode({ access_mode: 'api' })).toBe('api')
+  })
+
+  it('自动：配了 Bot 用户名走 Bot；应用 ID、回调地址、密钥填了任何一项走官方接口；都没有走网页', () => {
+    expect(
+      re0EffectiveMode({ access_mode: 'auto', bot_username: 'MyHiveBot', client_id: 'x' }),
+    ).toBe('telegram_bot')
+    expect(re0EffectiveMode({ access_mode: 'auto', client_id: 'snh-app' })).toBe('api')
+    expect(re0EffectiveMode({ access_mode: 'auto', redirect_uri: 'https://example.test/cb' })).toBe(
+      'api',
+    )
+    expect(re0EffectiveMode({ access_mode: 'auto', credential_ref: 'sec_ref' })).toBe('api')
+    expect(re0EffectiveMode({ access_mode: 'auto', bot_username: null, client_id: null })).toBe(
+      'web',
+    )
+    // 配置里没有 search.re0：后端默认是自动、什么都没配
+    expect(re0EffectiveMode({})).toBe('web')
+    expect(re0EffectiveMode(undefined)).toBe('web')
+  })
+})
+
 describe('NativeRe0SearchCard', () => {
   it('显示搜索方式和现在能不能搜（站点入口）', async () => {
     const { w } = setup(view(7))
     await flushPromises()
     expect(w.get('[data-action="save-search"]').attributes('disabled')).toBeDefined()
     expect(w.get('[data-field="native-re0-mode"] [aria-checked="true"]').text()).toContain('自动')
+    // 「自动」的说明和 re0EffectiveMode 一样：没配 Bot 时，授权应用填了任何一项就改走官方接口
+    expect(w.text()).toContain(
+      '没配 Bot、但下面授权卡片里的应用 ID、回调地址、密钥填了任何一项，就走官方接口',
+    )
     expect(w.get('[data-role="re0-status"]').text()).toContain('现在走网页，可以搜')
     expect(w.get('[data-role="re0-status"] a').attributes('href')).toBe(
       'https://re0.me/search?keyword=',
@@ -177,7 +211,10 @@ describe('NativeRe0SearchCard', () => {
         ok({ items: [source({ in_plan: false, enabled: false })], next_cursor: null, total: 1 }),
     })
     await flushPromises()
-    expect(absent.w.get('[data-role="re0-status"]').text()).toContain('没在搜索来源里')
+    // 指向集成总线的「资源搜索」面板；HDHive 面板里这一块叫「订阅搜索」，不能和它同名
+    expect(absent.w.get('[data-role="re0-status"]').text()).toBe(
+      '没在搜索来源里：订阅不会搜 HDHive，要先在集成总线的「资源搜索」面板里打开它',
+    )
 
     const paused = setup(view(7), {
       [`GET ${SOURCES}`]: () =>

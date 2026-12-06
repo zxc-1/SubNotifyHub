@@ -14,6 +14,7 @@ import {
   accountLine,
   canAuthorize,
   canDisconnect,
+  oauthNote,
   parseCallback,
   re0AppSection,
 } from '@/features/config/components/native/re0OAuthView'
@@ -231,8 +232,8 @@ describe('授权状态', () => {
       '要重新授权：HDHive 应用配置变了，要重新授权',
     )
     expect(line({ state: 'reauth_required', reason: null })).toBe('要重新授权：授权失效了')
-    expect(line({ state: 'error', reason: 'SEARCH_PROTOCOL_UNVERIFIED' })).toContain(
-      '用不了：这个站的官方接口还没核实',
+    expect(line({ state: 'error', reason: 'SEARCH_PROTOCOL_UNVERIFIED' })).toBe(
+      '用不了：这个站的官方接口还没核实（当前版本没登记可用的接口地址）',
     )
     expect(line({ state: 'error', reason: null })).toBe('用不了：原因不明')
   })
@@ -257,6 +258,55 @@ describe('授权状态', () => {
       'reauth_required',
     ])
     expect(canDisconnect(makeRe0Account({ state: 'error', masked_identity: '••••142' }))).toBe(true)
+  })
+})
+
+describe('授权卡片的提醒（oauthNote）', () => {
+  const unverified = makeRe0Account({ state: 'error', reason: 'SEARCH_PROTOCOL_UNVERIFIED' })
+  const BROKEN =
+    '官方接口要等以后的版本才能授权。现在 HDHive 走的是官方接口，搜不了；要搜就把上面的搜索方式改成「网页」或「Telegram Bot」。'
+  const KEPT = '官方接口要等以后的版本才能授权；应用信息先存着，不影响现在的搜索。'
+  const AUTO =
+    '搜索方式是「自动」时，这里应用 ID、回调地址、密钥填了任何一项，HDHive 就改走官方接口，授权好以前搜不了。'
+
+  it('官方接口没核实：按 HDHive 现在实际走的方式说搜不搜得了', () => {
+    const app = { ...APP, credential_ref: 'sec_re0_ref' }
+    expect(oauthNote(unverified, { access_mode: 'api', ...app })).toEqual({
+      role: 'unverified',
+      text: BROKEN,
+    })
+    // 「自动」又配了应用，实际走的也是官方接口
+    expect(oauthNote(unverified, { access_mode: 'auto', ...app })?.text).toBe(BROKEN)
+    expect(oauthNote(unverified, { access_mode: 'web', ...app })).toEqual({
+      role: 'unverified',
+      text: KEPT,
+    })
+    expect(
+      oauthNote(unverified, { access_mode: 'auto', bot_username: 'MyHiveBot', ...app })?.text,
+    ).toBe(KEPT)
+  })
+
+  it('「自动」又没配 Bot 用户名、应用还没配好：先说填了应用就改走官方接口', () => {
+    const unconfigured = makeRe0Account()
+    expect(oauthNote(unconfigured, { access_mode: 'auto' })).toEqual({
+      role: 'auto-api',
+      text: AUTO,
+    })
+    expect(oauthNote(unconfigured, {})?.text).toBe(AUTO)
+    // 只填了应用 ID：已经改走官方接口了，照样提醒
+    expect(oauthNote(unconfigured, { access_mode: 'auto', client_id: 'snh-app' })?.text).toBe(AUTO)
+    expect(oauthNote(unconfigured, { access_mode: 'auto', bot_username: 'MyHiveBot' })).toBeNull()
+    expect(oauthNote(unconfigured, { access_mode: 'web' })).toBeNull()
+    expect(oauthNote(unconfigured, { access_mode: 'api' })).toBeNull()
+    // 应用配好了（以后的版本接口能用时）：走官方接口正是要的，不再提醒
+    expect(
+      oauthNote(makeRe0Account({ state: 'disconnected', reason: null }), {
+        access_mode: 'auto',
+        ...APP,
+      }),
+    ).toBeNull()
+    expect(oauthNote(READY, { access_mode: 'auto', ...APP })).toBeNull()
+    expect(oauthNote(null, { access_mode: 'auto' })).toBeNull()
   })
 })
 
@@ -439,19 +489,57 @@ describe('NativeRe0OAuthCard：授权应用和密钥', () => {
     expect(toasts()).toContain('已撤销 HDHive 应用密钥')
   })
 
-  it('官方接口没核实：显眼地写明暂时用不了、先用别的搜索方式', async () => {
-    const { w } = setup(
-      view(7, { ...APP, credential_ref: 'sec_re0_ref' }, true),
-      makeRe0Account({ state: 'error', reason: 'SEARCH_PROTOCOL_UNVERIFIED' }),
-    )
+  it('官方接口没核实：显眼地写明暂时用不了，按现在的搜索方式说搜不搜得了', async () => {
+    const unverified = makeRe0Account({ state: 'error', reason: 'SEARCH_PROTOCOL_UNVERIFIED' })
+    const app = { ...APP, credential_ref: 'sec_re0_ref' }
+    const { w } = setup(view(7, app, true), unverified)
     await flushPromises()
-    expect(w.get('[data-role="unverified"]').text()).toContain('官方接口暂时用不了')
-    expect(w.get('[data-role="unverified"]').text()).toContain('「网页」或「Telegram Bot」')
+    // 上面的状态行已经说了为什么用不了，提示只说搜不搜得了、怎么办；中文句子之间不能多出空格
+    const note = w.get('[data-role="unverified"]')
+    expect(note.text()).toBe(
+      '官方接口要等以后的版本才能授权。现在 HDHive 走的是官方接口，搜不了；要搜就把上面的搜索方式改成「网页」或「Telegram Bot」。',
+    )
+    expect(note.attributes('data-tone')).toBe('warn')
     expect(w.find('[data-action="authorize"]').exists()).toBe(false)
+    // 没事可做时不留一个空的「授权账号」标题：为什么授权不了，上面的状态行已经写了
+    expect(w.find('[data-role="account"]').exists()).toBe(false)
+
+    // 已经改成网页搜：不用再叫人改搜索方式
+    const web = setup(view(7, { ...app, access_mode: 'web' }, true), unverified)
+    await flushPromises()
+    expect(web.w.get('[data-role="unverified"]').text()).toBe(
+      '官方接口要等以后的版本才能授权；应用信息先存着，不影响现在的搜索。',
+    )
 
     const plain = setup(view(7), makeRe0Account())
     await flushPromises()
     expect(plain.w.find('[data-role="unverified"]').exists()).toBe(false)
+    expect(plain.w.find('[data-role="auto-api"]').exists()).toBe(false)
+    expect(plain.w.get('[data-role="re0-account"]').text()).toContain('还没配好授权应用')
+    expect(plain.w.find('[data-role="account"]').exists()).toBe(false)
+  })
+
+  it('搜索方式是「自动」、没配 Bot 用户名：应用没配好时先提醒填了就改走官方接口', async () => {
+    const { w } = setup(view(7, { access_mode: 'auto' }), makeRe0Account())
+    await flushPromises()
+    const note = w.get('[data-role="auto-api"]')
+    expect(note.text()).toBe(
+      '搜索方式是「自动」时，这里应用 ID、回调地址、密钥填了任何一项，HDHive 就改走官方接口，授权好以前搜不了。',
+    )
+    expect(note.attributes('data-tone')).toBe('warn')
+
+    const bot = setup(view(7, { access_mode: 'auto', bot_username: 'MyHiveBot' }), makeRe0Account())
+    await flushPromises()
+    expect(bot.w.find('[data-role="auto-api"]').exists()).toBe(false)
+  })
+
+  it('同一页的搜索卡片改了搜索方式：提醒跟着换', async () => {
+    const { w } = setup(view(7, { access_mode: 'auto' }), makeRe0Account())
+    await flushPromises()
+    expect(w.find('[data-role="auto-api"]').exists()).toBe(true)
+    useNativeConfig().adopt(view(8, { access_mode: 'web' }))
+    await flushPromises()
+    expect(w.find('[data-role="auto-api"]').exists()).toBe(false)
   })
 
   it('读不到配置：显示原因，可以重新读取', async () => {
@@ -885,5 +973,44 @@ describe('NativeRe0OAuthCard：账号授权', () => {
     await flushPromises()
     expect(reads(calls, ACCOUNT)).toBe(2)
     expect(w.get('.native-rev').text()).toBe('配置版本 9')
+  })
+
+  it('接口没核实、版本号变了以后重读授权状态失败：照样写明读不到', async () => {
+    const account = makeRe0Account({ state: 'error', reason: 'SEARCH_PROTOCOL_UNVERIFIED' })
+    let configs = 0
+    let accounts = 0
+    const { w } = setup(view(7, APP), account, {
+      [`GET ${CONFIG}`]: () => ok(configs++ === 0 ? view(7, APP) : view(9, APP)),
+      [`GET ${ACCOUNT}`]: () =>
+        accounts++ === 0 ? ok(account) : fail('INTERNAL_ERROR', 'database is locked', 500),
+    })
+    await flushPromises()
+    expect(w.find('[data-role="account"]').exists()).toBe(false)
+    await useNativeConfig().load()
+    await flushPromises()
+    expect(w.get('[data-role="account"]').text()).toContain('重新读取授权状态失败')
+  })
+
+  it('发起授权没收到结果，随后应用配置被撤掉：没收到结果的提示照样留着', async () => {
+    const account = makeRe0Account({ state: 'disconnected', reason: null })
+    let configs = 0
+    let accounts = 0
+    const { w } = setup(view(7, APP, true), account, {
+      [`GET ${CONFIG}`]: () => ok(configs++ === 0 ? view(7, APP, true) : view(9)),
+      [`GET ${ACCOUNT}`]: () => ok(accounts++ === 0 ? account : makeRe0Account()),
+      [`POST ${AUTHORIZE}`]: () => {
+        throw new TypeError('Failed to fetch')
+      },
+    })
+    await flushPromises()
+    await w.get('[data-action="authorize"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-role="account"] .m-unknown-outcome').exists()).toBe(true)
+    // 别的页面撤掉了应用配置：账号回到「没配应用」，没有按钮可点了
+    await useNativeConfig().load()
+    await flushPromises()
+    expect(w.get('[data-role="re0-account"]').text()).toContain('还没配好授权应用')
+    expect(w.find('[data-action="authorize"]').exists()).toBe(false)
+    expect(w.find('[data-role="account"] .m-unknown-outcome').exists()).toBe(true)
   })
 })

@@ -307,7 +307,11 @@ async function onTest(): Promise<void> {
       <CfgSection
         class="fwd-shared"
         title="共享订阅行为"
-        desc="Forward 与 Rex 共用上游账号、订阅缓存和季度设置。"
+        :desc="
+          native
+            ? 'Forward 与 Rex 共用订阅缓存和季度设置。'
+            : 'Forward 与 Rex 共用上游账号、订阅缓存和季度设置。'
+        "
       >
         <FieldSwitch id="forward_debug" label="调试模式">
           开放
