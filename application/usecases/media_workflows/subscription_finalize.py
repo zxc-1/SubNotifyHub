@@ -33,10 +33,19 @@ class _RunSummary(NamedTuple):
     result: dict
 
 
+def _search_gaps(search: dict | None) -> tuple[bool, bool]:
+    """(no source answered, the search did not finish). One failed source among working ones is a warning, not a failed round."""
+    if not search:
+        return False, False
+    unavailable = search["search_status"] not in {"success", "partial"}
+    unfinished = search["search_status"] == "partial" or search["selection_status"] != "complete" or bool(search["truncated"])
+    return unavailable, not unavailable and unfinished
+
+
 def _run_summary(inventory, demand, search, strm, flags, received) -> _RunSummary:
     verified = set(inventory.satisfying) & demand.wanted
     failed = flags.get("transfer_failures", 0) if demand.missing else 0
-    search_incomplete = bool(search and (search["search_status"] != "success" or search["selection_status"] != "complete" or search["truncated"]))
+    search_unavailable, search_unfinished = _search_gaps(search)
     outcome = "complete" if demand.completion == "complete" else "updated" if received or strm["changed"] else "no_update"
     code = None
     state = summarize_run(
@@ -48,7 +57,7 @@ def _run_summary(inventory, demand, search, strm, flags, received) -> _RunSummar
     )
     if failed:
         outcome, code = "acquisition_failed", flags.get("failure_code") or "TRANSFER_VERIFICATION_FAILED"
-    elif search_incomplete and demand.missing:
+    elif search_unavailable and demand.missing:
         state, outcome, code = ("partial_success" if verified else "failed"), "search_incomplete", "SEARCH_INCOMPLETE"
     elif demand.missing & inventory.unknown:
         state, outcome, code = "waiting_review", "inventory_review_required", "TRANSFER_VERIFICATION_FAILED"
@@ -70,13 +79,18 @@ def _run_summary(inventory, demand, search, strm, flags, received) -> _RunSummar
             "failed": failed,
         },
         **({"search": search} if search else {}),
+        # The next scheduled round searches again; the source outcomes are in result.search.
+        **({"warnings": [{"code": "SEARCH_INCOMPLETE"}]} if search_unfinished and demand.missing else {}),
     }
     return _RunSummary(state, outcome, code, result)
 
 
-def _next_lifecycle(item, row, inventory, demand, strm, *, scoped: bool) -> str:
-    """``paused`` once the policy's stop condition holds; otherwise, and always for scoped re-searches, the current lifecycle."""
-    if scoped:
+def _next_lifecycle(item, row, inventory, demand, strm, *, scoped: bool, upgrading: bool) -> str:
+    """``paused`` once the policy's stop condition holds; otherwise the current lifecycle.
+
+    Scoped re-searches never change it, and neither does completion while upgrades are on: those rounds keep looking for better versions.
+    """
+    if scoped or upgrading:
         return row["lifecycle"]
     done = strm["committed"] == strm["required"] and (
         demand.completion == "complete"
@@ -172,7 +186,7 @@ class SubscriptionFinalize:
             await self._clean_up_replaced_in(tx, execution, item, inventory, strm, delivered, upgrade, refetch)
         scoped = execution.job["input"].get("refetch") is not None
         await self._save_items(tx, item, inventory, known, demand, strm["files"], scoped=scoped)
-        lifecycle = _next_lifecycle(item, row, inventory, demand, strm, scoped=scoped)
+        lifecycle = _next_lifecycle(item, row, inventory, demand, strm, scoped=scoped, upgrading=any(upgrade))
         await tx.execute(
             """UPDATE mw_subscriptions SET completion=?,lifecycle=?,revision=revision+(lifecycle<>?),updated_at_ms=?
                WHERE subscription_id=?""",

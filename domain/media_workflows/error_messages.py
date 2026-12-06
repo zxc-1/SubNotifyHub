@@ -40,6 +40,7 @@ ERROR_MESSAGES: dict[str, str] = {
     "NOT_FOUND": "没有找到要操作的对象",
     "OPERATION_OUTCOME_UNKNOWN": "已发出的操作结果不明，需要核对",
     "REVISION_CONFLICT": "数据已经变了，请刷新后再试",
+    "SCHEDULE_HANDLER_FAILED": "定时任务这一轮没能开始，等下一次计划时间再试",
     "TASK_NOT_FOUND": "任务不存在",
     "TASK_SUBMISSION_CANCELLED": "任务提交已取消",
     "TASK_TIMEOUT": "任务执行超过了时间上限",
@@ -134,6 +135,7 @@ ERROR_MESSAGES: dict[str, str] = {
     "INVENTORY_UNAVAILABLE": "暂时没法核对网盘里已有的文件，稍后会再试",
     "MANUAL_SOURCE_DISABLED": "订阅的手动来源已停用",
     "SUBSCRIPTION_BATCH_PARTIAL": "批量运行里有订阅没能开始运行",
+    "SUBSCRIPTION_EPISODE_UNRECOGNIZED": "片名对得上，但认不出是订阅要的哪一集，这个文件不算进已有集",
     "SUBSCRIPTION_EXISTS": "已经有相同的订阅",
     "SUBSCRIPTION_FAILED": "订阅运行失败",
     "SUBSCRIPTION_IDENTITY_REVIEW_REQUIRED": "订阅里的作品身份需要确认",
@@ -303,7 +305,6 @@ ERROR_MESSAGES: dict[str, str] = {
     "TELEGRAM_SDK_UNAVAILABLE": "服务器上没有安装 Telegram 组件",
     "TELEGRAM_SESSION_REVOKED": "Telegram 会话已失效，请重新登录",
     "TELEGRAM_UPSTREAM_ERROR": "Telegram 返回错误",
-    # 旧数据导入
     # 事件
     "EVENT_CURSOR_EXPIRED": "事件已过保留期，请重新加载列表",
 }

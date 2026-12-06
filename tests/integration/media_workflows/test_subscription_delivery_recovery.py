@@ -132,6 +132,27 @@ async def test_retry_selects_only_for_new_inventory_gaps(strm_db, monkeypatch, l
     assert sorted(call[1] for call in drive.calls if call[0] == "receive") == (["e01", "e02"] if lost else ["e02"])
 
 
+async def _held_by_a_renamed_season(commands, drive, runner, now, actor, item):
+    """Verify S01E01 under "Season 1", then rename that folder: the next round's inventory analysis must hold the run for review.
+
+    A same-title file without an episode number no longer holds a run, so a changed identity of an already verified file does.
+    """
+    from dataclasses import replace
+
+    folder = CloudEntry("binding", "season", "series", "Season 1", True, 0, None, None, 1)
+    drive.add(CloudEntry("binding", "series", "root", "Show {tmdb-99}", True, 0, None, None, 1))
+    drive.add(folder)
+    drive.add(CloudEntry("binding", "existing", "season", "E01.1080p.mkv", False, 5, "a" * 40, None, 1))
+    first = await commands.run(actor, item["subscription_id"], item["revision"], "verify-season-one")
+    verified = await advance_job(runner, commands.jobs, first.job_id, now=now)
+    drive.add(replace(folder, name="Season 2"))
+    current = await commands.get(actor, item["subscription_id"])
+    run = await commands.run(actor, item["subscription_id"], current["revision"], "renamed-season")
+    review = await advance_job(runner, commands.jobs, run.job_id, now=now)
+    assert review["state"] == "waiting_review" and review["error"]["code"] == "ANALYSIS_REVIEW_REQUIRED", review
+    return first, verified, run, review
+
+
 @pytest.mark.asyncio
 async def test_inventory_review_reference_does_not_pin_delivery_of_newly_acquired_files(strm_db):
     sources = {"e02": ("Show.S01E02.1080p.mkv", (2,))}
@@ -139,10 +160,19 @@ async def test_inventory_review_reference_does_not_pin_delivery_of_newly_acquire
     await wire_organizer(commands, drive, runner)
     actor = operator()
     item = await _activate_manual_subscription(commands, actor, {"mode": "explicit", "seasons": [1]}, {"organize": True})
-    drive.add(CloudEntry("binding", "existing", "root", "Show.1080p.mkv", False, 5, "a" * 40, None, 1))
-    run = await commands.run(actor, item["subscription_id"], item["revision"], "inventory-then-organize")
-    review = await advance_job(runner, commands.jobs, run.job_id, now=now)
-    assert review["state"] == "waiting_review", review
+    pipeline = runner._registry.handler("subscription.run").__self__
+    expand = pipeline.search.expand_share
+    failures = [MediaWorkflowError("UPSTREAM_ERROR", "Synthetic share listing unavailable", retryable=True)]
+
+    async def first_listing_fails(*args, **kwargs):
+        if failures:
+            raise failures.pop()
+        return await expand(*args, **kwargs)
+
+    # The first round cannot list the share, so episode two is still missing when the renamed folder holds the next one.
+    pipeline.search.expand_share = first_listing_fails
+    _, verified, run, review = await _held_by_a_renamed_season(commands, drive, runner, now, actor, item)
+    assert verified["state"] == "succeeded" and not [call for call in drive.calls if call[0] == "receive"], verified
     analysis_id = review["result"]["analysis_id"]
     analyses = AnalysisStore(commands.db, commands.jobs)
     await correct(analyses, analysis_id, 1)
@@ -155,19 +185,20 @@ async def test_inventory_review_reference_does_not_pin_delivery_of_newly_acquire
     plan = await commands.db.fetchone("SELECT analysis_id,state FROM mw_plans WHERE kind='organize'")
     assert plan and plan["analysis_id"] != analysis_id
     assert (await drive.stat("binding", "received-e02")).parent_id != "root"
-    assert (await drive.stat("binding", "existing")).parent_id == "root"
+    assert (await drive.stat("binding", "existing")).parent_id == "season"
 
 
 @pytest.mark.asyncio
 async def test_inventory_resume_honors_its_confirmed_revision_until_execution(strm_db):
     commands, drive, runner, now, actor, item = await start(strm_db, sources={})
-    seed = await commands.run(actor, item["subscription_id"], item["revision"], "unrelated-analysis")
-    assert (await advance_job(runner, commands.jobs, seed.job_id, now=now))["state"] == "succeeded"
-    unrelated = dict(await commands.db.fetchone("SELECT analysis_id,confirmed_revision AS revision FROM mw_analyses"))
-    drive.add(CloudEntry("binding", "existing", "root", "Show.1080p.mkv", False, 5, "a" * 40, None, 1))
-    run = await commands.run(actor, item["subscription_id"], item["revision"], "inventory-revision")
-    review = await advance_job(runner, commands.jobs, run.job_id, now=now)
-    assert review["state"] == "waiting_review", review
+    first, verified, run, review = await _held_by_a_renamed_season(commands, drive, runner, now, actor, item)
+    assert verified["state"] == "succeeded", verified
+    unrelated = dict(
+        await commands.db.fetchone(
+            "SELECT a.analysis_id,a.confirmed_revision AS revision FROM mw_analyses a JOIN mw_jobs j ON j.job_id=a.job_id WHERE j.parent_job_id=?",
+            (first.job_id,),
+        )
+    )
     with pytest.raises(MediaWorkflowError) as error:
         await commands.jobs.resume(run.job_id, review["revision"], "review of a different scan", analysis_ref=unrelated)
     assert error.value.code == "ANALYSIS_REVIEW_REQUIRED"

@@ -59,3 +59,30 @@ async def test_ready_runtime_excludes_offline_maintenance_until_stopped(tmp_path
     with offline_maintenance_guard(db):
         async with app.router.lifespan_context(app):
             assert app.state.media_workflows.reason == "MEDIA_RUNTIME_ACTIVE"
+
+
+@pytest.mark.asyncio
+async def test_scheduler_loop_keeps_running_after_a_tick_fails(media_client, monkeypatch):
+    import asyncio
+
+    from domain.media_workflows.errors import MediaWorkflowError
+
+    runtime = media_client.runtime
+    calls, waits = [], []
+    failures = [RuntimeError("one bad tick"), MediaWorkflowError("CREDENTIAL_UNAVAILABLE", "cloud binding is unavailable")]
+
+    async def tick(now_ms):
+        calls.append(now_ms)
+        if failures:
+            raise failures.pop(0)
+        runtime._shutdown.set()
+        return 0
+
+    async def wait(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(runtime, "scheduled_tick", tick)
+    monkeypatch.setattr(runtime, "_wait_for_shutdown", wait)
+    await asyncio.wait_for(runtime._schedule(), 5)
+    # 两轮出错都只记日志、隔 30 秒再来，第三轮照常跑
+    assert len(calls) == 3 and waits[:2] == [30, 30]

@@ -80,6 +80,38 @@ def _read_search(raw: dict) -> SearchResult:
     return SearchResult(tuple(_read_hit(item) for item in raw["hits"]), raw["status"], outcomes, raw["truncated"])
 
 
+def _fits(found: SearchResult, max_bytes: int) -> bool:
+    return len(json_value(asdict(found)).encode()) <= max_bytes
+
+
+def _leading_hits(found: SearchResult, count: int) -> SearchResult:
+    """The first ``count`` merged hits, each source keeping only its copies of them, marked as a truncated, partial search."""
+    kept = found.hits[:count]
+    ids = {hit.hit_id for hit in kept}
+    outcomes = tuple(replace(outcome, hits=tuple(hit for hit in outcome.hits if hit.hit_id in ids)) for outcome in found.outcomes)
+    return replace(found, hits=kept, outcomes=outcomes, truncated=True, status="partial" if found.status == "success" else found.status)
+
+
+def _fit_discovery(found: SearchResult, max_bytes: int) -> SearchResult:
+    """Keep the longest run of leading hits that fits the frozen result budget instead of failing the round.
+
+    Only source outcomes too large to store even without hits still fail it.
+    """
+    if _fits(found, max_bytes):
+        return found
+    low, high = 0, len(found.hits)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _fits(_leading_hits(found, middle), max_bytes):
+            low = middle
+        else:
+            high = middle - 1
+    trimmed = _leading_hits(found, low)
+    if not _fits(trimmed, max_bytes):
+        raise MediaWorkflowError("SEARCH_RESULT_BUDGET_EXCEEDED", "discovery evidence exceeds the frozen result budget")
+    return trimmed
+
+
 def _air(value: object) -> int | None:
     if not isinstance(value, str):
         return None
@@ -549,10 +581,8 @@ class SubscriptionPipeline(SubscriptionFinalize):
                 manual_sources=tuple(item["manual_sources"]),
                 candidate_policy=policy,
             )
-            document = asdict(found)
-            if len(json_value(document).encode()) > config.search.max_result_bytes:
-                raise MediaWorkflowError("SEARCH_RESULT_BUDGET_EXCEEDED", "discovery evidence exceeds the frozen result budget")
-            await self._save(execution, "search", {"discovery": document})
+            found = _fit_discovery(found, config.search.max_result_bytes)
+            await self._save(execution, "search", {"discovery": asdict(found)})
         unlock_errors = {}
         if self.unlock and not recovered:
             found, unlock_errors = await self._unlock_matching(execution, found, query, policy, config, demand)

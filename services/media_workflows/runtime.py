@@ -1,6 +1,7 @@
 """Compose the native media application and supervise its workers in this process."""
 
 import asyncio
+import logging
 from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
@@ -104,6 +105,10 @@ from services.media_workflows.strm.play_copies import PlaybackCopies
 from services.media_workflows.strm.playback import PlaybackService
 from services.media_workflows.strm.writer import ArtifactWriter
 from services.media_workflows.subscriptions.inventory import InventoryStore
+
+_LOG = logging.getLogger(__name__)
+# A tick that failed for a reason other than a busy database waits this long before the next one, so the log is not flooded.
+_SCHEDULER_ERROR_BACKOFF_SECONDS = 30
 
 
 class MediaWorkflowsRuntime:
@@ -348,6 +353,7 @@ class MediaWorkflowsRuntime:
                 "automation": self.automations.schedule_in,
                 "playback_cleanup": self._playback_cleanup_due,
             },
+            events=self.events,
         )
         self.playback = PlaybackService(
             self.grants,
@@ -566,14 +572,20 @@ class MediaWorkflowsRuntime:
         return count
 
     async def _schedule(self):
+        # Only shutdown ends this loop: a failed tick is logged and the next one runs after a pause.
         while not self._shutdown.is_set():
             try:
                 await self.scheduled_tick(wall_time_ms())
                 interval = (await self.config.get())["values"]["scheduler_tick_seconds"]
             except MediaWorkflowError as exc:
-                if exc.code != "MEDIA_DB_BUSY":
-                    raise
-                interval = 0.5
+                if exc.code == "MEDIA_DB_BUSY":
+                    interval = 0.5
+                else:
+                    _LOG.warning("原生媒体定时调度这一轮出错，%s 秒后再试：%s", _SCHEDULER_ERROR_BACKOFF_SECONDS, exc.code)
+                    interval = _SCHEDULER_ERROR_BACKOFF_SECONDS
+            except Exception:
+                _LOG.exception("原生媒体定时调度这一轮出错，%s 秒后再试", _SCHEDULER_ERROR_BACKOFF_SECONDS)
+                interval = _SCHEDULER_ERROR_BACKOFF_SECONDS
             await self._wait_for_shutdown(interval)
 
     async def refresh_limits(self):

@@ -53,10 +53,19 @@ async def test_explicit_retry_rechecks_failed_search_reads(strm_db, monkeypatch,
 
         pipeline.search.expand_share = flaky
     run = await commands.run(actor, item["subscription_id"], item["revision"], "retry-search")
-    failed = await advance_job(runner, commands.jobs, run.job_id, now=now)
-    assert failed["state"] == "failed" and failed["error"]["code"] == "SEARCH_INCOMPLETE", failed
-    await commands.jobs.retry(run.job_id, failed["revision"])
-    recovered = await advance_job(runner, commands.jobs, run.job_id, now=now)
+    first = await advance_job(runner, commands.jobs, run.job_id, now=now)
+    if failure == "discovery":
+        # 唯一的来源没答上来：这一轮算失败，显式重试再读一次
+        assert first["state"] == "failed" and first["error"]["code"] == "SEARCH_INCOMPLETE", first
+        await commands.jobs.retry(run.job_id, first["revision"])
+        recovered = await advance_job(runner, commands.jobs, run.job_id, now=now)
+    else:
+        # 搜到了但分享没列出来：这一轮照常结束、带一条提醒，下一轮再读
+        assert first["state"] == "succeeded" and first["result"]["warnings"] == [{"code": "SEARCH_INCOMPLETE"}], first
+        assert not [call for call in drive.calls if call[0] == "receive"]
+        current = await commands.get(actor, item["subscription_id"])
+        again = await commands.run(actor, item["subscription_id"], current["revision"], "next-round")
+        recovered = await advance_job(runner, commands.jobs, again.job_id, now=now)
     assert recovered["state"] == "succeeded", recovered
     assert calls == ["read", "read"]
     assert [call for call in drive.calls if call[0] == "receive"] == [("receive", "e01")]
@@ -398,3 +407,20 @@ async def test_interrupted_retry_recovers_current_discovery_before_selection(str
     assert resumed["state"] == "queued", resumed
     assert checked == ([] if acknowledged else ["current"])
     assert (await receipts.get("fixture-unlock"))["state"] == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_a_same_title_file_without_an_episode_is_ignored_instead_of_holding_the_run(strm_db):
+    commands, drive, runner, now, actor, item = await start(strm_db)
+    drive.add(CloudEntry("binding", "extra", "root", "Show.mkv", False, 5, "b" * 40, None, 1))
+    run = await commands.run(actor, item["subscription_id"], item["revision"], "with-extra")
+    done = await advance_job(runner, commands.jobs, run.job_id, now=now)
+    assert done["state"] == "succeeded", done
+    assert [call for call in drive.calls if call[0] == "receive"] == [("receive", "e01")]
+    analyses = AnalysisStore(commands.db, commands.jobs)
+    page = await analyses.list_files(await analysis_for(commands, run.job_id), limit=50)
+    (extra,) = [row for row in page["items"] if row["file_id"] == "extra"]
+    assert extra["decision"] == "ignored" and extra["evidence"]["reasons"] == ["SUBSCRIPTION_EPISODE_UNRECOGNIZED"]
+    # 下一轮照常跑，不会因为这个文件停在待确认
+    second = await commands.run(actor, item["subscription_id"], (await commands.get(actor, item["subscription_id"]))["revision"], "again")
+    assert (await advance_job(runner, commands.jobs, second.job_id, now=now))["state"] == "succeeded"

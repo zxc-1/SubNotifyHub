@@ -16,6 +16,21 @@ def ms(value: str) -> int:
     return int(datetime.fromisoformat(value).replace(tzinfo=UTC).timestamp() * 1000)
 
 
+async def add_subscriptions(db, *subscription_ids):
+    """Subscription rows the scheduler's events can point at."""
+    await db.execute(
+        """INSERT OR IGNORE INTO mw_bindings(binding_id,provider_id,principal_digest,credential_ref,state,created_at_ms)
+           VALUES('b','pan115','p','env','verified',0)"""
+    )
+    for tmdb_id, subscription_id in enumerate(subscription_ids, 1):
+        await db.execute(
+            """INSERT INTO mw_subscriptions(subscription_id,owner_key,created_by,created_origin,media_type,tmdb_id,title,binding_id,
+                   target_root_id,selection_json,policy_json,lifecycle,completion,created_at_ms,updated_at_ms)
+               VALUES(?,'library:default','admin:test','admin_api','tv',?,'Show','b','0','{}','{}','active','unknown',0,0)""",
+            (subscription_id, tmdb_id),
+        )
+
+
 def subscription_scheduler(db):
     from services.media_workflows.jobs.scheduler import Scheduler
     from services.media_workflows.stores.schedules import ScheduleStore
@@ -213,7 +228,77 @@ async def test_overlapping_ticks_count_only_occurrences_left_by_earlier_tick(tmp
 
 
 @pytest.mark.asyncio
-async def test_scheduler_rolls_back_job_and_occurrence_on_failure(tmp_path):
+async def test_a_crashing_handler_rolls_back_its_job_and_waits_for_the_next_occurrence(tmp_path):
+    from services.media_workflows.jobs.scheduler import Scheduler
+    from services.media_workflows.stores.events import EventStore
+    from services.media_workflows.stores.schedules import ScheduleStore
+
+    path = tmp_path / "runtime.db"
+    await apply_migrations(path)
+    now = ms("2026-01-01T00:01")
+    db = await Db.open(path)
+    try:
+        schedules = ScheduleStore(db)
+        await add_subscriptions(db, "sub")
+        async with db.transaction() as tx:
+            await schedules.upsert_in(tx, "subscription", "sub", "* * * * *", "UTC", True, now_ms=now - 60_000)
+
+        async def fail_in(tx, occurrence):
+            await JobStore(db, clock=lambda: now).create_in(
+                tx, JobCommand("subscription.run", "sub", "schedule:test", {}, 1, "library:default", occurrence.context)
+            )
+            raise RuntimeError("schedule command interrupted")
+
+        scheduler = Scheduler(schedules, {"subscription": fail_in}, events=EventStore(db))
+        assert await scheduler.tick(now) == 0
+        assert (await db.fetchone("SELECT next_run_at_ms FROM mw_schedules"))[0] == now + 60_000
+        assert await db.fetchall("SELECT * FROM mw_schedule_occurrences") == []
+        assert await db.fetchall("SELECT * FROM mw_jobs") == []
+        event = await db.fetchone("SELECT event_type,level,code,subscription_id FROM mw_job_events")
+        assert tuple(event) == ("log.recorded", "ERROR", "SCHEDULE_HANDLER_FAILED", "sub")
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_one_schedule_that_cannot_start_is_recorded_and_skipped_while_the_others_still_run(tmp_path):
+    from services.media_workflows.jobs.scheduler import Scheduler
+    from services.media_workflows.stores.events import EventStore
+    from services.media_workflows.stores.schedules import ScheduleStore
+
+    path = tmp_path / "runtime.db"
+    await apply_migrations(path)
+    now = ms("2026-01-01T00:01")
+    db = await Db.open(path)
+    try:
+        schedules = ScheduleStore(db)
+        await add_subscriptions(db, "broken", "healthy")
+        async with db.transaction() as tx:
+            for subject in ("broken", "healthy"):
+                await schedules.upsert_in(tx, "subscription", subject, "* * * * *", "UTC", True, now_ms=now - 60_000)
+        jobs = JobStore(db, clock=lambda: now)
+
+        async def submit_in(tx, occurrence):
+            if occurrence.subject_id == "broken":
+                raise MediaWorkflowError("CREDENTIAL_UNAVAILABLE", "cloud binding is unavailable")
+            command = JobCommand("subscription.run", occurrence.subject_id, f"schedule:{occurrence.due_at_ms}", {}, 1, "library:default", occurrence.context)
+            return (await jobs.create_in(tx, command)).job_id
+
+        scheduler = Scheduler(schedules, {"subscription": submit_in}, events=EventStore(db))
+        assert await scheduler.tick(now) == 1
+        rows = {row["subject_id"]: row["next_run_at_ms"] for row in await db.fetchall("SELECT subject_id,next_run_at_ms FROM mw_schedules")}
+        assert rows == {"broken": now + 60_000, "healthy": now + 60_000}
+        assert [row["subject_ref"] for row in await db.fetchall("SELECT subject_ref FROM mw_jobs")] == ["healthy"]
+        event = await db.fetchone("SELECT level,code,subscription_id FROM mw_job_events WHERE event_type='log.recorded'")
+        assert tuple(event) == ("WARNING", "CREDENTIAL_UNAVAILABLE", "broken")
+        # 同一时刻再跑一轮：坏掉的那个已经推到下一分钟，不再重试也不抛错
+        assert await scheduler.tick(now) == 0
+    finally:
+        await db.close()
+
+
+@pytest.mark.asyncio
+async def test_a_busy_database_leaves_the_schedule_due_for_the_next_tick(tmp_path):
     from services.media_workflows.jobs.scheduler import Scheduler
     from services.media_workflows.stores.schedules import ScheduleStore
 
@@ -226,17 +311,13 @@ async def test_scheduler_rolls_back_job_and_occurrence_on_failure(tmp_path):
         async with db.transaction() as tx:
             await schedules.upsert_in(tx, "subscription", "sub", "* * * * *", "UTC", True, now_ms=now - 60_000)
 
-        async def fail_in(tx, occurrence):
-            await JobStore(db, clock=lambda: now).create_in(
-                tx, JobCommand("subscription.run", "sub", "schedule:test", {}, 1, "library:default", occurrence.context)
-            )
-            raise RuntimeError("schedule command interrupted")
+        async def busy_in(tx, occurrence):
+            raise MediaWorkflowError("MEDIA_DB_BUSY", "database is busy", retryable=True)
 
-        with pytest.raises(RuntimeError, match="interrupted"):
-            await Scheduler(schedules, {"subscription": fail_in}).tick(now)
+        with pytest.raises(MediaWorkflowError) as busy:
+            await Scheduler(schedules, {"subscription": busy_in}).tick(now)
+        assert busy.value.code == "MEDIA_DB_BUSY"
         assert (await db.fetchone("SELECT next_run_at_ms FROM mw_schedules"))[0] == now
-        assert await db.fetchall("SELECT * FROM mw_schedule_occurrences") == []
-        assert await db.fetchall("SELECT * FROM mw_jobs") == []
     finally:
         await db.close()
 

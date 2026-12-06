@@ -279,7 +279,9 @@ services/hotlist/usecases.py::patch_subscription
 services/media_workflows/db.py::publish
 services/media_workflows/jobs/delivery.py::run_once
 services/media_workflows/jobs/runner.py::_invoke
+services/media_workflows/jobs/scheduler.py::tick
 services/media_workflows/jobs/task_center.py::_external_action
+services/media_workflows/runtime.py::_schedule
 services/media_workflows/runtime.py::sync_emby_once
 services/media_workflows/search/coordinator.py::search
 services/media_workflows/search/resource_access.py::resolve

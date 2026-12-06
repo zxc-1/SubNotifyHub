@@ -138,12 +138,11 @@ class SubscriptionAnalyzer(Analyzer):
                 related = (
                     original["title_key"] in titles or original["explicit_tmdb_id"] == query.tmdb_id or query.tmdb_id in original.get("explicit_tmdb_ids", ())
                 )
-                result = MatchResult(
-                    evidence, "auto" if matched else "review" if related and not outside_selection else "ignored", scope["canonical"] if matched else None
-                )
+                result = MatchResult(evidence, "auto" if matched else "ignored", scope["canonical"] if matched else None)
                 row = _resolved(file, result)
                 if related and not matched and not outside_selection:
-                    row["evidence"]["reasons"] = ["SUBSCRIPTION_IDENTITY_REVIEW_REQUIRED"]
+                    # Same title, no wanted episode (extras, samples, an unparsed number): not counted, and not a reason to hold the run.
+                    row["evidence"]["reasons"] = ["SUBSCRIPTION_EPISODE_UNRECOGNIZED"]
                 updated.append(row)
             await self.store.save_matches(claim, analysis_id, updated)
 
