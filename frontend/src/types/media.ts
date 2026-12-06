@@ -46,3 +46,81 @@ export type JobsConfig = Schemas['JobsConfig']
 export type Pan115Config = Schemas['Pan115Config']
 
 export type TaskEngine = 'media' | 'rapid' | 'dedup'
+
+// 订阅（P1）。SubscriptionView 的 policy / selection / schedule / target 在合同里是不带结构的 dict，
+// 读的时候按下面的输入模型理解（policy 是套上全局默认之后的生效值，见 subscriptionView.ts）。
+export type SubscriptionView = Schemas['SubscriptionView']
+export type SubscriptionPage = Schemas['LivePage_SubscriptionView_']
+export type SubscriptionCreate = Schemas['SubscriptionCreate']
+/**
+ * 新建订阅的请求体。生成器把带默认值的字段都标成了必填（响应里确实总有），请求体不能照搬：
+ * 策略里显式给出的字段就不再跟随全局默认，所以除了作品本身，字段一律可以不传；策略分组给 null
+ * 表示切回跟随默认（后端 _definition_policy）。
+ */
+export type SubscriptionCreateBody = Pick<SubscriptionCreate, 'media_type' | 'tmdb_id' | 'title'> &
+  Partial<
+    Pick<
+      SubscriptionCreate,
+      | 'display_name'
+      | 'target'
+      | 'variant'
+      | 'selection'
+      | 'schedule'
+      | 'lifecycle'
+      | 'strm_profile_id'
+      | 'run_immediately'
+    >
+  > & { policy?: PolicyChanges }
+/** 订阅策略的改动：只放用户改过的分组；null 表示这一组切回跟随默认 */
+export type PolicyChanges = {
+  [K in keyof SubscriptionPolicyInput]?: SubscriptionPolicyInput[K] | null
+}
+export type SubscriptionPatch = Schemas['Patch']
+export type SubscriptionCreateResult = Schemas['CreateResult']
+export type SubscriptionPolicyInput = Schemas['SubscriptionPolicy-Input']
+export type SubscriptionPolicy = Schemas['SubscriptionPolicy-Output']
+export type SubscriptionQuality = Schemas['SubscriptionQuality']
+export type LegacyQualityScoring = Schemas['LegacyQualityScoring']
+export type FileFilter = Schemas['FileFilter']
+export type SpaceGuard = Schemas['SpaceGuard']
+export type ValidationBudgetOverride = Schemas['ValidationBudgetOverride']
+export type SubscriptionSchedule = Schemas['SubscriptionSchedule']
+export type SubscriptionTarget = Schemas['SubscriptionTarget']
+export type SubscriptionTargetInput = Schemas['SubscriptionTargetInput']
+export type SubscriptionDefaultsView = Schemas['SubscriptionDefaultsView']
+export type SubscriptionItemView = Schemas['SubscriptionItemView']
+export type SubscriptionItemPage = Schemas['Page_SubscriptionItemView_']
+/** /subscriptions/{id}/runs：订阅的运行记录（任务），不带 event_cursor */
+export type SubscriptionRunPage = Schemas['Page_JobView_']
+export type ManualSourcesView = Schemas['ManualSourcesView']
+export type ManualSourceView = Schemas['ManualSourceView']
+export type ManualSourceChange = Schemas['ManualSourceChange']
+export type SourceAdd = Schemas['SourceAdd']
+export type SourcePatch = Schemas['SourcePatch']
+export type BatchEditResult = Schemas['BatchEditResult']
+export type BatchRunPage = Schemas['BatchRunPage']
+export type BatchRunItem = Schemas['BatchRunItem']
+export type RefetchScope = Schemas['RefetchScope']
+/** 归档清理的预览。合同里另有一个同名 Preview（STRM 预览的请求体），生成器把两个分成了 -Input / -Output */
+export type CleanupPreview = Schemas['Preview-Output']
+export type SearchSummary = Schemas['_Summary']
+export type SearchSourceOutcome = Schemas['_Outcome']
+export type SearchCandidate = Schemas['_Candidate']
+export type SearchCandidatePage = Schemas['_Page__Candidate_']
+export type JobReceipt = Schemas['_JobReceipt']
+export type CatalogTitle = Schemas['CatalogTitle']
+export type CatalogPage = Schemas['Page_CatalogTitle_']
+export type CatalogSeason = Schemas['CatalogSeason']
+export type CatalogSeasonSummary = Schemas['CatalogSeasonSummary']
+export type SubscriptionRecommendation = Schemas['SubscriptionRecommendation']
+export type SubscriptionRecommendations = Schemas['SubscriptionRecommendations']
+export type CloudAccountView = Schemas['CloudAccountView']
+/** /directories 的一项（文件夹或文件） */
+export type DirEntry = Schemas['_Entry']
+export type DirPage = Schemas['Page__Entry_']
+export type DirectoryPreviewRequest = Schemas['DirectoryPreviewRequest']
+/** 目录动作冻结的计划（GET /directory-actions/{preview_job_id}） */
+export type DirectoryPlan = Schemas['DirectoryPreviewView']
+export type DirectoryChange = Schemas['DirectoryChangeView']
+export type StrmProfileView = Schemas['ProfileView']
+export type StrmProfilePage = Schemas['Page_ProfileView_']

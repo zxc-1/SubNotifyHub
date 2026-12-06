@@ -112,6 +112,12 @@ export class MediaEventStream {
     this.state.status = 'stopped'
   }
 
+  /** 没有任何订阅方（事件、重读、降级）时才关；别的页面还在用就留着 */
+  stopIfUnused(): void {
+    const users = this.subscribers.size + this.resyncHandlers.size + this.degradedHandlers.size
+    if (users === 0) this.stop()
+  }
+
   private connect(): void {
     const generation = ++this.generation
     this.clearTimers()

@@ -43,6 +43,7 @@ const rapidLive = computed(() => props.live.rapid ?? activity.rapid.value)
 
 const route = useRoute()
 const native = computed(() => mediaCaps.available)
+const subscriptions = computed(() => mediaCaps.feature('subscriptions').available)
 const group = computed(() => shellGroup(route.path))
 // 「任务中心」的进行中小圆点：任务中心页自己传 live.tasks；别的页（如秒传页）按 /health 的任务计数
 watch(
@@ -60,7 +61,10 @@ function isLive(item: NavItem): boolean {
 }
 
 const modules = computed(() =>
-  shellModules(native.value, group.value).map((item) => ({ ...item, live: isLive(item) })),
+  shellModules(native.value, group.value, subscriptions.value).map((item) => ({
+    ...item,
+    live: isLive(item),
+  })),
 )
 const tabsLabel = computed(() => {
   if (!native.value) return '媒体管理'

@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 import { mockNativeMedia } from './media-helpers'
+import { mockSubscriptions } from './subscription-helpers'
 
 // 顶栏和媒体页头按原生媒体后端能力表切换：没部署（/api/media 404）时和现在完全一样。
 
@@ -42,6 +43,25 @@ test.describe('原生媒体后端的导航开关', () => {
     await page.locator('.media-subnav').getByRole('link', { name: '投递记录' }).click()
     await expect(page).toHaveURL(/\/admin\/tasks\/deliveries$/)
     await expect(page.getByText('没有符合条件的投递记录')).toBeVisible()
+  })
+
+  test('原生订阅可用时「媒体」进订阅页，媒体组第一个就是「订阅」', async ({ page }) => {
+    await authAndMock(page)
+    await mockNativeMedia(page)
+    await mockSubscriptions(page)
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+    const media = page.locator('#mainNav').getByRole('link', { name: '媒体', exact: true })
+    await expect(media).toHaveAttribute('href', '/admin/subscriptions')
+    await media.click()
+    await expect(page).toHaveURL(/\/admin\/subscriptions$/)
+    await expect(page.locator('.media-tabs-primary a')).toHaveText([
+      '订阅',
+      '榜单',
+      '重复清理',
+      '入库监控',
+    ])
+    await expect(page.locator('.media-tabs-primary [aria-current="page"]')).toHaveText('订阅')
+    await expect(page.locator('[data-test="empty"]')).toBeVisible()
   })
 
   test('首页服务卡多一张「媒体后端」，点进任务中心', async ({ page }) => {

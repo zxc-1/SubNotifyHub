@@ -1,0 +1,143 @@
+/* features/subscriptions/subscriptions.css —— 订阅列表、详情共用的页面样式（类名 subs- 前缀）
+ * 原子（按钮、分段、下拉、卡片）用 features/media/media.css 的 m- 系列，这里只放订阅页自己的排版。
+ */
+
+.subs-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+  background: var(--m-fill-1);
+  border: 1px solid var(--m-line);
+}
+
+.subs-toolbar {
+  margin: 18px 0 18px;
+}
+.subs-toolbar .m-search {
+  flex-basis: 240px;
+}
+
+/* 海报墙：桌面 5～6 列，窄屏两列；卡片自己是 2:3 海报 + 文字 */
+.subs-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 18px 16px;
+}
+.subs-wall[aria-busy='true'] {
+  opacity: 0.7;
+  transition: opacity var(--motion) var(--easing);
+}
+@media (max-width: 768px) {
+  .subs-wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 10px;
+  }
+  .subs-toolbar .m-search {
+    flex-basis: 100%;
+  }
+}
+
+/* 批量结果：成功只写一句，失败逐条列原因 */
+.subs-result {
+  position: relative;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+  background: color-mix(in srgb, var(--state-success) 8%, var(--m-fill-1));
+  border: 1px solid color-mix(in srgb, var(--state-success) 30%, var(--m-line));
+}
+.subs-result.has-failed {
+  background: color-mix(in srgb, var(--state-warning) 8%, var(--m-fill-1));
+  border-color: color-mix(in srgb, var(--state-warning) 32%, var(--m-line));
+}
+.subs-result-head {
+  margin: 0;
+  padding-right: 72px;
+}
+.subs-result-head b {
+  color: var(--m-text);
+}
+.subs-result-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+.subs-result-close {
+  position: absolute;
+  right: 8px;
+  top: 6px;
+}
+
+/* 详情页 */
+.subs-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+  text-decoration: none;
+}
+.subs-back:hover {
+  color: var(--m-text);
+}
+.subs-tabs {
+  margin: 4px 0 14px;
+  /* 窄屏放不下时在栏里横向滑，文字不折行（320 宽下五个 tab 曾挤成两行字） */
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.subs-tabs::-webkit-scrollbar {
+  display: none;
+}
+.subs-tabs > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.subs-panel {
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background:
+    var(--m-card-bg) padding-box,
+    var(--m-card-edge) border-box;
+  border: 1px solid transparent;
+  box-shadow: var(--m-card-shadow);
+}
+.subs-panel-error {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--state-error);
+}
+.subs-movie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 18px;
+  font-size: var(--fs-sm);
+  color: var(--m-text-2);
+}
+.subs-movie b {
+  font-size: var(--fs-base);
+  color: var(--m-text);
+}
+@media (max-width: 768px) {
+  .subs-panel {
+    padding: 12px;
+  }
+}
+.subs-tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--state-warning);
+  vertical-align: middle;
+}

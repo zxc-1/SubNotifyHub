@@ -1,6 +1,7 @@
 // features/media/mediaNav.ts —— 顶栏和媒体页头的导航项
 // 原生媒体后端可用时，顶栏把「媒体管理」拆成「媒体」「任务」两个入口（设计文档第 5 节）；
-// 不可用时导航和现在完全一样。订阅、整理、STRM、自动化等页面在后面几期加进来。
+// 不可用时导航和现在完全一样。原生订阅可用时媒体组第一个是「订阅」，也是「媒体」的默认入口；
+// 整理、STRM、自动化等页面在后面几期加进来。
 
 export interface NavItem {
   to: string
@@ -14,7 +15,9 @@ const startsWith = (prefix: string) => (path: string) => path.startsWith(prefix)
 const isTasksPath = (path: string) =>
   path.startsWith('/admin/tasks') || path.startsWith('/admin/rapid')
 const isMediaPath = (path: string) =>
-  path.startsWith('/admin/dedup') || path.startsWith('/admin/hotlist')
+  path.startsWith('/admin/dedup') ||
+  path.startsWith('/admin/hotlist') ||
+  path.startsWith('/admin/subscriptions')
 
 const HOME: NavItem = {
   to: '/dashboard',
@@ -25,13 +28,19 @@ const NSFW: NavItem = { to: '/admin/crawler', label: 'NSFW', match: startsWith('
 const CONFIG: NavItem = { to: '/admin/config', label: '配置', match: startsWith('/admin/config') }
 
 const DEDUP: NavItem = { to: '/admin/dedup', label: '重复清理', match: (p) => p === '/admin/dedup' }
+const SUBSCRIPTIONS: NavItem = {
+  to: '/admin/subscriptions',
+  label: '订阅',
+  match: startsWith('/admin/subscriptions'),
+}
 const MONITOR: NavItem = {
   to: '/admin/dedup/monitor',
   label: '入库监控',
   match: startsWith('/admin/dedup/monitor'),
 }
 
-export function topTabs(native: boolean): NavItem[] {
+/** subscriptions：原生订阅可用（能力表 features.subscriptions） */
+export function topTabs(native: boolean, subscriptions = false): NavItem[] {
   if (!native) {
     return [
       HOME,
@@ -46,7 +55,7 @@ export function topTabs(native: boolean): NavItem[] {
   }
   return [
     HOME,
-    { to: '/admin/dedup', label: '媒体', match: isMediaPath },
+    { to: subscriptions ? SUBSCRIPTIONS.to : '/admin/dedup', label: '媒体', match: isMediaPath },
     { to: '/admin/tasks', label: '任务', match: isTasksPath },
     NSFW,
     CONFIG,
@@ -57,7 +66,7 @@ export function shellGroup(path: string): ShellGroup {
   return isTasksPath(path) ? 'tasks' : 'media'
 }
 
-export function shellModules(native: boolean, group: ShellGroup): NavItem[] {
+export function shellModules(native: boolean, group: ShellGroup, subscriptions = false): NavItem[] {
   if (!native) {
     return [
       DEDUP,
@@ -73,6 +82,7 @@ export function shellModules(native: boolean, group: ShellGroup): NavItem[] {
     ]
   }
   return [
+    ...(subscriptions ? [SUBSCRIPTIONS] : []),
     { to: '/admin/hotlist', label: '榜单', match: startsWith('/admin/hotlist') },
     DEDUP,
     MONITOR,

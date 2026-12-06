@@ -20,6 +20,7 @@ const router = useRouter()
 const auth = useAuthStore()
 const appStore = useAppStore()
 const mediaCaps = useMediaCapabilities()
+const subscriptionsReady = computed(() => mediaCaps.feature('subscriptions').available)
 const { theme, toggleTheme, skin, toggleSkin } = useTheme()
 const cmd = useCmdPalette()
 const authApi = useAuthApi()
@@ -77,6 +78,52 @@ watch(
 onBeforeUnmount(() => {
   offTasksCommand?.()
   offTasksCommand = null
+})
+// 原生订阅可用时：「打开订阅」；订阅不归 MediaHelp 管时再加「新建订阅」「运行全部启用的订阅」（到订阅页再确认）
+let offSubscriptionCommands: (() => void) | null = null
+watch(
+  () => [subscriptionsReady.value, mediaCaps.subscriptionBackend] as const,
+  ([ready, backend]) => {
+    offSubscriptionCommands?.()
+    offSubscriptionCommands = null
+    if (!ready) return
+    const go = (to: string) => () => void router.push(to)
+    offSubscriptionCommands = cmd.registerGlobal([
+      {
+        id: 'go-subscriptions',
+        title: '打开订阅',
+        group: '导航',
+        icon: 'tv',
+        scope: 'global',
+        action: go('/admin/subscriptions'),
+      },
+      ...(backend === 'mediahelp'
+        ? []
+        : [
+            {
+              id: 'new-subscription',
+              title: '新建订阅',
+              group: '订阅',
+              icon: 'plus',
+              scope: 'global' as const,
+              action: go('/admin/subscriptions?new=1'),
+            },
+            {
+              id: 'run-all-subscriptions',
+              title: '运行全部启用的订阅',
+              group: '订阅',
+              icon: 'play',
+              scope: 'global' as const,
+              action: go('/admin/subscriptions?runAll=1'),
+            },
+          ]),
+    ])
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  offSubscriptionCommands?.()
+  offSubscriptionCommands = null
 })
 
 // 「任务」上的进行中小圆点：原生任务按 /health 的 job_counts，秒传沿用媒体页头的计数（设计第 5 节）。
@@ -140,7 +187,7 @@ const syncLabel = computed(() => {
   return `已同步 · ${Math.floor(min / 60)} 小时前`
 })
 
-const tabs = computed(() => topTabs(mediaCaps.available))
+const tabs = computed(() => topTabs(mediaCaps.available, subscriptionsReady.value))
 
 function isActive(match: (p: string) => boolean): boolean {
   return match(route.path)

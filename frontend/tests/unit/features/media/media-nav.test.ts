@@ -31,6 +31,25 @@ describe('topTabs', () => {
   })
 })
 
+describe('订阅（原生订阅可用时）', () => {
+  it('顶栏「媒体」默认进订阅；订阅页算媒体组', () => {
+    const tabs = topTabs(true, true)
+    expect(tabs.find((t) => t.label === '媒体')?.to).toBe('/admin/subscriptions')
+    expect(active(tabs, '/admin/subscriptions/sub_1')).toEqual(['媒体'])
+    expect(topTabs(true).find((t) => t.label === '媒体')?.to).toBe('/admin/dedup')
+    expect(active(topTabs(false), '/admin/subscriptions')).toEqual(['媒体管理'])
+    expect(shellGroup('/admin/subscriptions/sub_1')).toBe('media')
+  })
+
+  it('媒体组第一个是「订阅」，详情页也算它', () => {
+    const media = shellModules(true, 'media', true)
+    expect(labels(media)).toEqual(['订阅', '榜单', '重复清理', '入库监控'])
+    expect(active(media, '/admin/subscriptions/sub_1')).toEqual(['订阅'])
+    expect(labels(shellModules(true, 'media'))).toEqual(['榜单', '重复清理', '入库监控'])
+    expect(labels(shellModules(true, 'tasks', true))).toEqual(['任务中心', '秒传'])
+  })
+})
+
 describe('shellModules', () => {
   it('原生不可用时是原来的四个标签', () => {
     expect(labels(shellModules(false, 'media'))).toEqual([

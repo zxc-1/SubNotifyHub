@@ -1,7 +1,15 @@
 import { test, expect } from '@playwright/test'
 import { authAndMock, buttonsCoveredByToastClose, waitForEnterTransition } from './helpers'
 import { mockNativeMedia } from './media-helpers'
+import { mockSubscriptions } from './subscription-helpers'
 import { makeJob } from '../fixtures/media/jobs'
+import {
+  makeCandidate,
+  makeItem,
+  makeMovieSubscription,
+  makeSearchSummary,
+  makeSubscription,
+} from '../fixtures/media/subscriptions'
 
 test.describe('mobile viewport smoke', () => {
   test('TopBar mobile drawer opens, navigates, and closes overlay', async ({ page }) => {
@@ -440,3 +448,162 @@ test.describe('task center on phones', () => {
     await expect.poll(() => mock.writes.map((w) => w.path)).toEqual(['/jobs/job_c/cancel'])
   })
 })
+
+test.describe('subscriptions on phones', () => {
+  test('订阅列表、详情和编辑在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
+    await authAndMock(page)
+    await mockNativeMedia(page)
+    await mockSubscriptions(page, {
+      subs: [makeSubscription(), makeMovieSubscription()],
+      items: { sub_1: [makeItem(), makeItem({ episode: 2 })] },
+    })
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/subscriptions', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-subscription]')).toHaveCount(2)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.locator('[data-subscription="sub_1"]').click()
+    await expect(page.locator('h1.sh-title')).toHaveText('绝命毒师')
+    await expect(page.locator('[data-cell="1-1"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await page.setViewportSize(ULTRA_NARROW)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.locator('[data-tab="edit"]').click()
+    await expect(page.locator('[data-field="display_name"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+  })
+
+  // 详情的五个 tab、搜索预览的候选筛选曾经在窄屏上挤到折字（「全/部」「待确/认」）：
+  // 文字不折，放不下就在栏里横向滑，当前 tab 完整露出
+  for (const size of [{ width: 390, height: 844 }, ULTRA_NARROW]) {
+    test(`${size.width} 宽下详情 tab 和候选筛选不折字，当前 tab 完整露出`, async ({ page }) => {
+      await authAndMock(page)
+      await mockNativeMedia(page)
+      await mockSubscriptions(page, { subs: [makeSubscription()], items: { sub_1: [makeItem()] } })
+      await page.route('**/api/media/search-results/**', (route) => {
+        const candidates = new URL(route.request().url()).pathname.endsWith('/candidates')
+        const data = candidates
+          ? { items: [makeCandidate()], next_cursor: null, total: null }
+          : makeSearchSummary({ counts: { accepted: 1, rejected: 1, review: 1 } })
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data }),
+        })
+      })
+      await page.setViewportSize(size)
+
+      await page.goto('/admin/subscriptions/sub_1?tab=search&search=job_s', {
+        waitUntil: 'domcontentloaded',
+      })
+      await expect(page.locator('[data-decision="unavailable"]')).toBeVisible()
+      expect(await wrappedLabels(page, '.subs-tabs [role="tab"], [data-decision]')).toEqual([])
+      expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1)
+      // 常见的 390 宽手机上五个筛选一眼看全，不用滑
+      if (size.width >= 390) {
+        expect(
+          await page.locator('.sp-filters').evaluate((el) => el.scrollWidth - el.clientWidth),
+        ).toBeLessThanOrEqual(1)
+      }
+
+      await page.goto('/admin/subscriptions/sub_1?tab=edit', { waitUntil: 'domcontentloaded' })
+      await expect(page.locator('[data-tab="edit"]')).toHaveAttribute('aria-selected', 'true')
+      await expect
+        .poll(() => clipWithin(page, '.subs-tabs', '[aria-selected="true"]'), { timeout: 5_000 })
+        .toBeLessThanOrEqual(1)
+      expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1)
+    })
+  }
+
+  // 手机上季集每季一行横向滑：一行放不下时，还能滑的那边淡出一截，滑到头那边收掉
+  test('390 宽下季集一行放不下时还能滑的那边淡出，滑到头收掉', async ({ page }) => {
+    await authAndMock(page)
+    await mockNativeMedia(page)
+    const season2 = Array.from({ length: 13 }, (_, i) => makeItem({ season: 2, episode: i + 1 }))
+    await mockSubscriptions(page, {
+      subs: [makeSubscription()],
+      items: { sub_1: [makeItem(), ...season2] },
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/admin/subscriptions/sub_1', { waitUntil: 'domcontentloaded' })
+    const long = page.locator('[data-season-row="2"]')
+    await expect(page.locator('[data-cell="2-13"]')).toBeAttached()
+    await expect(long).toHaveClass(/fade-end/)
+    await expect(long).not.toHaveClass(/fade-start/)
+    await expect(page.locator('[data-season-row="1"]')).not.toHaveClass(/fade-(start|end)/)
+    expect(
+      await long.evaluate((el) => getComputedStyle(el).getPropertyValue('--em-fade-end').trim()),
+    ).toBe('40px')
+
+    await long.evaluate((el) => el.scrollTo({ left: el.scrollWidth }))
+    await expect(long).toHaveClass(/fade-start/)
+    await expect(long).not.toHaveClass(/fade-end/)
+  })
+
+  // 编辑页吸底的保存条曾经没有底（background 写成渐变套渐变，整条声明作废），「有没保存的修改」
+  // 和按钮跟后面的表单叠在一起：要有玻璃底，贴在屏幕底部
+  test('编辑页吸底的保存条有玻璃底，贴在屏幕底部', async ({ page }) => {
+    await authAndMock(page)
+    await mockNativeMedia(page)
+    await mockSubscriptions(page, { subs: [makeSubscription()], items: { sub_1: [makeItem()] } })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/admin/subscriptions/sub_1?tab=edit', { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-field="display_name"]').fill('绝命毒师（测试）')
+    const bar = page.locator('.es-actions')
+    await expect(bar).toContainText('有没保存的修改')
+    const style = await bar.evaluate((el) => {
+      const s = getComputedStyle(el)
+      return {
+        background: s.backgroundColor !== 'rgba(0, 0, 0, 0)' || s.backgroundImage !== 'none',
+        blur: (s.backdropFilter || s.getPropertyValue('-webkit-backdrop-filter')).includes('blur'),
+      }
+    })
+    expect(style).toEqual({ background: true, blur: true })
+    const box = await bar.boundingBox()
+    expect(box && box.y + box.height).toBeLessThanOrEqual(844)
+    expect(box && box.y + box.height).toBeGreaterThan(844 - 40)
+  })
+})
+
+/** 哪些按钮的文字折成了不止一行（按第一段文字的行框数） */
+async function wrappedLabels(
+  page: import('@playwright/test').Page,
+  selector: string,
+): Promise<string[]> {
+  return page.evaluate((sel) => {
+    const wrapped: string[] = []
+    for (const el of document.querySelectorAll(sel)) {
+      const text = [...el.childNodes].find(
+        (n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim() !== '',
+      )
+      if (!text) continue
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      if (range.getClientRects().length > 1) wrapped.push((text.textContent ?? '').trim())
+    }
+    return wrapped
+  }, selector)
+}
+
+/** 栏里某一项被栏边裁掉多少像素 */
+async function clipWithin(
+  page: import('@playwright/test').Page,
+  navSelector: string,
+  itemSelector: string,
+): Promise<number> {
+  return page.evaluate(
+    ([navSel, itemSel]) => {
+      const nav = document.querySelector(navSel)
+      const cur = nav?.querySelector(itemSel)
+      if (!nav || !cur) return Number.POSITIVE_INFINITY
+      const n = nav.getBoundingClientRect()
+      const c = cur.getBoundingClientRect()
+      return Math.max(0, n.left - c.left, c.right - n.right)
+    },
+    [navSelector, itemSelector] as const,
+  )
+}

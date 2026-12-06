@@ -58,6 +58,20 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '集成总线' },
   },
 
+  // 原生订阅；后端没有原生接口时页面自己说明不可用，顶栏和页头也不出这个入口
+  {
+    path: '/admin/subscriptions',
+    name: 'subscriptions',
+    component: () => import('@/features/subscriptions/SubscriptionsPage.vue'),
+    meta: { title: '订阅', group: 'media' },
+  },
+  {
+    path: '/admin/subscriptions/:id',
+    name: 'subscription-detail',
+    component: () => import('@/features/subscriptions/SubscriptionDetailPage.vue'),
+    meta: { title: '订阅详情', group: 'media' },
+  },
+
   {
     path: '/admin/dedup',
     name: 'dedup',
