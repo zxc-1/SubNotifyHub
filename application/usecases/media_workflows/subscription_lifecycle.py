@@ -352,8 +352,7 @@ class SubscriptionLifecycle:
                 return 0
             rows = await tx.fetchall(
                 """SELECT subscription_id FROM mw_subscriptions s WHERE owner_key=? AND lifecycle IN ('active','paused')
-                   AND CASE WHEN created_origin='import' THEN last_saved_at_ms
-                       ELSE max(coalesce(last_saved_at_ms,created_at_ms),created_at_ms) END<=?
+                   AND max(coalesce(last_saved_at_ms,created_at_ms),created_at_ms)<=?
                    AND NOT EXISTS(SELECT 1 FROM mw_jobs j WHERE j.subject_ref=s.subscription_id
                      AND j.kind='subscription.run' AND j.state NOT IN ('succeeded','partial_success','failed','cancelled'))
                    ORDER BY coalesce(last_saved_at_ms,created_at_ms),subscription_id LIMIT 100""",

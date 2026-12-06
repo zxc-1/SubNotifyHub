@@ -39,14 +39,3 @@ async def test_long_format_freezes_safe_account_label_and_distinguishes_extensio
         with pytest.raises(MediaWorkflowError) as denied:
             await store.update(profile["profile_id"], selected.model_copy(update={"simple_naming": True}), profile["revision"], tx=tx)
         assert denied.value.code == "PROFILE_REQUIRES_NEW"
-
-
-def test_mediahelp_default_file_and_account_aliases_are_checked_by_legacy_adoption():
-    from services.media_workflows.library.legacy_adoption import LegacyAdoption
-
-    entry = CloudEntry("binding", "13", "root", "film", False, 3, None, None, None)
-    declared = {"base_url": "https://old.test", "account_id": "local"}
-    LegacyAdoption._check_url(b"https://old.test/videoPlayUrl?fileId=13&account=local", declared, entry)
-    for query in ("fileId=13&fid=14&account=local", "fileId=13&account=wrong", "fileId=13&account=local&password=bad"):
-        with pytest.raises(MediaWorkflowError):
-            LegacyAdoption._check_url(("https://old.test/videoPlayUrl?" + query).encode(), declared, entry)

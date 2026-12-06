@@ -37,7 +37,8 @@ def main(argv=None):
             def __getattr__(self, key):
                 return getattr(settings, key)
 
-        runtime = MediaWorkflowsRuntime(ProxySettings(), background=False)
+        # The service owns creating and upgrading the database; this process only opens it.
+        runtime = MediaWorkflowsRuntime(ProxySettings(), background=False, prepare_storage=False)
         app = create_emby_proxy_app(runtime, args.server_id, listen_host=args.host, listen_port=port, manage_runtime=True)
         uvicorn.run(app, host=args.host, port=port, access_log=False)
     except (MediaWorkflowError, OSError, sqlite3.Error, ValueError) as exc:

@@ -144,27 +144,18 @@ def test_file_filter_rejects_samples_and_oversize_and_includes_both_size_limits(
     }
 
 
-def test_imported_quality_preferences_preserve_candidate_order_after_filename_parsing():
+def test_scored_quality_preferences_preserve_candidate_order_after_filename_parsing():
     from services.media_workflows.config import SubscriptionQuality
-    from services.media_workflows.library.legacy_import import normalize_import_subscription
     from services.media_workflows.search.normalizer import build_media_evidence
     from services.media_workflows.search.selector import CandidatePolicy, select_candidates
+    from services.media_workflows.subscriptions.selection import normalize_selection
 
-    converted = normalize_import_subscription(
-        {
-            "id": "legacy",
-            "media_type": "tv",
-            "tmdb_id": 42,
-            "title": "Show",
-            "selected_seasons": [1],
-            "cloud_account_id": "old",
-            "root_id": "100",
-            "quality_priority": {"hdr": ["DV", "HDR10+", "HDR Vivid", "HDR10", "HDR"], "codec": ["H265", "AV1", "H264"]},
-        },
-        {"old": "binding"},
-    )
-    quality = SubscriptionQuality.model_validate(converted["policy"]["quality"]).at_revision(1)
-    policy = CandidatePolicy(converted["selection"], quality)
+    hdr, codecs = ["DV", "HDR10+", "HDR Vivid", "HDR10", "HDR"], ["H265", "AV1", "H264"]
+    quality = SubscriptionQuality.model_validate(
+        {"preferred_hdr": hdr, "preferred_video_codecs": codecs, "legacy_scoring": {"hdr_priority": hdr, "codec_priority": codecs}}
+    ).at_revision(1)
+    selection = normalize_selection("tv", {"mode": "explicit", "seasons": [1], "include_specials": False, "episode_ranges": {}})
+    policy = CandidatePolicy(selection, quality)
     query = SearchQuery("tv", 42, "Show", None, 2024, (1,), (), (), (), ("pan115",), ("share",), False)
     candidates = []
     for candidate_id, labels in (("a", "HDR10.H265"), ("b", "DV.AV1"), ("c", "DV.H265"), ("d", "HDR.Vivid.H265")):

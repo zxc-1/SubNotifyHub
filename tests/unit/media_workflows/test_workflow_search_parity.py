@@ -10,7 +10,7 @@ from domain.media_workflows.search import SearchQuery
 from services.media_workflows.search.normalizer import build_media_evidence
 from services.media_workflows.search.query_planner import QueryPlanner
 from services.media_workflows.search.selector import CandidatePolicy, select_candidates
-from tests.unit.media_workflows.test_legacy_quality_ranking import candidate, decisions, imported
+from tests.unit.media_workflows.test_legacy_quality_ranking import candidate, decisions, scored
 
 
 def query():
@@ -51,8 +51,8 @@ def test_verified_catalog_alias_is_accepted_without_a_file_id_tag():
     assert select_candidates(request, (source,), frozenset(), CandidatePolicy({"mode": "all"}, QualityPolicy(1)))[0].decision == "accepted"
 
 
-def test_imported_movie_final_order_includes_recovered_size_bonus():
-    _, converted = imported()
+def test_scored_movie_final_order_includes_recovered_size_bonus():
+    converted = scored()
     rows = decisions(
         converted,
         candidate("small", "2160p", hdr="dolby_vision", size=1024**3),

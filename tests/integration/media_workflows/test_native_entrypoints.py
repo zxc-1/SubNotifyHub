@@ -237,7 +237,7 @@ async def test_native_directory_selection_persists_per_binding_and_applies_to_ne
 
 
 @pytest.mark.asyncio
-async def test_native_compatibility_commands_resolve_only_unambiguous_imported_ids(native_env):
+async def test_native_compatibility_commands_resolve_only_the_callers_own_subscription_ids(native_env):
     from application.usecases.subscription_entrypoints import library_actor, subscription_payload
     from domain.media_workflows.errors import MediaWorkflowError
     from domain.media_workflows.models import MediaActor
@@ -245,29 +245,16 @@ async def test_native_compatibility_commands_resolve_only_unambiguous_imported_i
     db, backend, _ = native_env
     actor = library_actor("tg", "7")
     local = (await backend.ensure(actor, subscription_payload(33, "TV", "tv", 1, run_immediately=False), "create"))["subscription_id"]
-    other = (await backend.ensure(actor, subscription_payload(34, "Film", "movie", None, run_immediately=False), "other"))["subscription_id"]
-    insert = "INSERT INTO mw_legacy_links (source_instance_id,entity_kind,external_id,local_id,payload_digest,imported_at_ms) VALUES (?,'subscription',?,?,?,1)"
-    await db.execute(insert, ("old-a", "imported-tv", local, "digest"))
-    await db.execute(insert, ("old-a", "overlap", local, "digest"))
-    await db.execute(insert, ("old-b", "overlap", other, "digest"))
-    for who, ident, expected in (
-        (actor, "missing", "NOT_FOUND"),
-        (actor, "overlap", "SUBSCRIPTION_AMBIGUOUS"),
-        (MediaActor("tg:outsider", False, frozenset()), "imported-tv", "NOT_FOUND"),
-    ):
+    for who, ident in ((actor, "missing"), (MediaActor("tg:outsider", False, frozenset()), local)):
         with pytest.raises(MediaWorkflowError) as rejected:
             await backend.add_source(who, ident, 1, "magnet:?xt=urn:btih:" + "c" * 40, None, "no-write")
-        assert rejected.value.code == expected
-    assert (await backend.get(actor, "imported-tv"))["subscription_id"] == local
-    await backend.add_source(actor, "imported-tv", 1, "magnet:?xt=urn:btih:" + "a" * 40, None, "source")
+        assert rejected.value.code == "NOT_FOUND"
+    await backend.add_source(actor, local, 1, "magnet:?xt=urn:btih:" + "a" * 40, None, "source")
     after = await backend.get(actor, local)
     assert after["revision"] == 2
-    await backend.pause(actor, "imported-tv", after["revision"], "pause")
+    await backend.pause(actor, local, after["revision"], "pause")
     assert (await backend.get(actor, local))["lifecycle"] == "paused"
-    with pytest.raises(MediaWorkflowError) as canonical:
-        await backend._runtime.subscription_commands.get(actor, "imported-tv")
-    assert canonical.value.code == "NOT_FOUND"
-    assert (await db.fetchone("SELECT COUNT(*) FROM mw_subscriptions"))[0] == 2
+    assert (await db.fetchone("SELECT COUNT(*) FROM mw_subscriptions"))[0] == 1
 
 
 @pytest.mark.asyncio

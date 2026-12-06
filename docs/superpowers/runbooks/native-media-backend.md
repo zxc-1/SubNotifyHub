@@ -1,54 +1,47 @@
 # 原生媒体后端运行手册
 
-适用于 SubNotifyHub 的媒体工作流、兼容订阅入口和 STRM 播放。先在授权的隔离 115 目录、独立输出根和指定的测试播放器上完成切换演练。当前实测范围和待验项见[验收记录](../../evidence/native-media-backend-acceptance.md)。
+适用于 SubNotifyHub 的媒体工作流、兼容订阅入口和 STRM 播放。先在授权的隔离 115 目录、独立输出根和指定的测试播放器上跑通再正式使用。当前实测范围和待验项见[验收记录](../../evidence/native-media-backend-acceptance.md)。
 
 ## 初始化与备份
 
-截至 2026-12-06，显式迁移序列到 **019**：017 是 115 生活事件监控，018 把 Emby 地址和 Key、网盘凭据收回各自的单一来源（见[单一真相源方案](../specs/2026-12-04-native-media-single-source-design.md)），019 给订阅加海报、背景图（TMDB 相对路径）和年份，每轮运行读到 TMDB 详情时写入，019 之前存的订阅用下面的回填命令补。006 至 012 依次增加多云绑定、自动任务、订阅交付归属和清理预览、分享播放、Emby 服务器、账号默认目录以及重命名操作历史。升级后最初为 `NULL` 的订阅最近保存时间保留未知状态，直到实际交付回执确定时间。013 至 016 增加 STRM 任务组、可信 Emby Item 观察、海报/回收站维护任务及 Emby 代理实例。临时库验证 12→16 保留历史和凭据、外键完整，重复迁移无变化。归档清理默认保留文件。[迁移序列](../../../services/media_workflows/migrations.py) · [生命周期回归](../../../tests/integration/media_workflows/test_subscription_lifecycle.py)
+服务启动原生运行时（`MEDIA_WORKFLOWS_ENABLED=true`）时自己准备库和密钥，不用先跑命令：
 
-本轮开发只操作临时库、模拟网盘和测试通知。可在仓库根目录运行下面的迁移及合同验收，pytest 为每个用例分配临时目录：
+- 库不存在就在 `MEDIA_WORKFLOWS_DB_PATH` 新建，日志记一条「原生媒体库已新建」。
+- 库落后于程序时，先在库同目录的 `backups/` 写一批备份（按当前版本校验过的库副本、同目录的 `keyring.json`、带两份文件 SHA-256 和迁移前后版本的 `manifest.json`），再执行待跑的迁移，日志记「原生媒体库已自动升级」和备份目录。已是最新版本时不备份。
+- `keyring.json` 不存在且库里没有任何密文时自动生成（权限 0600）。库里已有密文却找不到对应密钥时报 `MEDIA_KEY_MISSING`，不会另造密钥，这时要从备份找回原来的 `keyring.json`。
+- 只读的辅助进程（Emby 代理）不建库、不升级，库没准备好时报 `MEDIA_SCHEMA_REQUIRED`。
 
-```bash
-PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/media_workflows/test_migrations.py tests/contract/test_native_media_api_contract.py
-```
+启动配置由进程读取，修改后重启。默认 `MEDIA_WORKFLOWS_ENABLED=false`、`MEDIA_SUBSCRIPTION_BACKEND=mediahelp`、`MEDIA_WORKFLOWS_DB_PATH=/data/media_workflows/runtime.db`，`MEDIA_STRM_ALLOWED_ROOTS` 默认为空。后台配置默认关闭 Rapid、HDHive 解锁预算、Emby 刷新和通知，搜索来源列表默认为空。新库的 worker 队列和调度器都没有暂停。[启动配置](../../../settings/media_workflows.py) · [运行时配置](../../../services/media_workflows/config.py)
 
-正式部署时先确认目标数据库、备份文件与密钥环，取得该环境的迁移授权后再执行后面的 `apply`。真实账号绑定、云文件移动或删除、生产通知发送分别按实际授权执行。以正式库的 `check` 结果判定版本，以目标账号的受控联验判定服务可用性。
+结构以 [001_baseline.sql](../../../services/media_workflows/sql/001_baseline.sql) 为基线：2026-12-06 把开发期的 001–019 合成了这一份，去掉了 MediaHelp 导入表和旧 STRM 接管。以后的结构改动新增 `002_*.sql`，已发布的迁移文件不再改。11-30 等更早镜像建的库带着旧的迁移历史，新程序会报 `MEDIA_SCHEMA_MISMATCH`：停服务，把整个 `/data/media_workflows` 目录另拷一份备份后挪走，再启动，服务会建一个新库。[迁移序列](../../../services/media_workflows/migrations.py) · [启动准备](../../../services/media_workflows/migration_backup.py)
 
-启动配置由进程读取，修改后重启。默认 `MEDIA_WORKFLOWS_ENABLED=false`、`MEDIA_SUBSCRIPTION_BACKEND=mediahelp`、`MEDIA_WORKFLOWS_DB_PATH=/data/media_workflows/runtime.db`，`MEDIA_STRM_ALLOWED_ROOTS` 默认为空。后台配置默认关闭 Rapid、HDHive 解锁预算、Emby 刷新和通知，搜索来源列表默认为空。新库配置的 worker 队列和调度器均未暂停；首次准备时先隔离写入口和旧调度，随后按需要单独暂停调度器。[启动配置](../../../settings/media_workflows.py) · [运行时配置](../../../services/media_workflows/config.py) · [初始队列状态](../../../services/media_workflows/sql/001_core.sql)
+迁移带校验和。库升级以后，旧版本代码读到比自己多的版本记录会拒绝使用这个库。所以升级后要回滚镜像时，停服务后用新版本的 `restore` 换回自动升级前写的那一批：先核对清单、库副本版本、密钥环能解开库里每条凭据，再把当前的库（连同 `-wal`、`-shm`）和密钥环挪进 `backups/replaced-<时间>/`，换上备份，然后启动旧镜像。`backups/` 里有密钥环副本，按密钥同等保密，保留期内不要删。
 
-从仓库根目录运行以下命令。把路径换成服务实际可见的媒体工作流 DB 与备份目录。现有数据库在已知可读取其 schema 的发行版本上先做备份，再用目标版本执行 `check` 和获准的 `apply`。备份工具从 SQLite 一致快照生成单个文件，目标文件必须尚不存在。全新数据库从迁移开始。
-
-迁移带校验和。库升级以后，旧版本代码读到比自己多的版本记录，会报「迁移版本或校验和不匹配」并拒绝使用这个库。所以升级后要回滚镜像时，媒体库和同目录的 `keyring.json` 要一起恢复到升级前的备份；只撤回 STRM 地址按下面「回滚和排查」的回滚计划做，不用恢复库。升级正式库之前，先把正式库和 keyring 只读拷一份，用目标版本对副本跑 `check` 和 `apply`，确认 001～004 的校验和对得上、只列出待执行的迁移。
-
-`apply` 和 `restore` 要先停服务：它们拿 DB 同目录 `<库名>.maintenance.lock` 的独占锁，服务（或别的维护命令）开着库时直接报 `MEDIA_RUNTIME_ACTIVE`，不会边跑边改。有待执行的迁移时，`apply` 先在 DB 同目录的 `backups/` 下写一批备份再迁移：按当前版本校验过的库副本、同目录的 `keyring.json`（保留 0400 / 0600 权限）和带两份文件 SHA-256、迁移前后版本的 `manifest.json`，输出里的 `backup` 就是这批的目录；已是最新版本时不写。要回滚镜像，停服务后用目标版本的 `restore` 换回这一批：先核对清单、库副本版本、密钥环能解开库里每条凭据，再把当前的库（连同 `-wal`、`-shm`）和密钥环挪进 `backups/replaced-<时间>/`，换上备份，然后再启动旧镜像。`backups/` 里有密钥环副本，按密钥同等保密，保留期内不要删。
-
-第一次从 11-30 镜像（库在 004）升级时，除了 `apply` 自动写的这一批，再在停服务后把整个 `/data/media_workflows` 目录（库、`-wal`、`keyring.json`、网页登录会话）另拷一份。11-30 镜像没有 `restore`：回滚时用新版本的 `restore` 换回，或者把整目录拷回去，再启动 11-30 镜像。
+排障用的命令（从仓库根目录运行，路径换成服务实际可见的库）。`apply` 和服务启动做的事一样，有待跑迁移时拿库同目录 `<库名>.maintenance.lock` 的独占锁，服务开着库时报 `MEDIA_RUNTIME_ACTIVE`；`restore` 也要先停服务。`backup` 从 SQLite 一致快照生成单个文件，目标文件必须尚不存在。
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate check --db /data/media_workflows/runtime.db
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate backup --db /data/media_workflows/runtime.db --output /secure-backups/media-20261129/runtime.db
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate apply --db /data/media_workflows/runtime.db
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate check --db /data/media_workflows/runtime.db
-# 回滚镜像前（服务已停）：换回 apply 写的那一批
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate restore --db /data/media_workflows/runtime.db --backup /data/media_workflows/backups/<apply 输出的批次目录>
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate backup --db /data/media_workflows/runtime.db --output /secure-backups/media-20261206/runtime.db
+# 回滚镜像前（服务已停）：换回自动升级前写的那一批
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_migrate restore --db /data/media_workflows/runtime.db --backup /data/media_workflows/backups/<批次目录>
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_secrets check --db /data/media_workflows/runtime.db
 ```
 
-迁移到 019 以后，给还没有海报的订阅补 TMDB 的海报、背景图和年份。服务开着也能跑（只拿共享维护锁，`apply` / `restore` 期间会被拦下），和服务一样从环境变量或 `.env` 读 `TMDB_API_KEY`；默认只读一张图都没有的订阅，`--refresh` 全部重读。输出 JSON 汇总，TMDB 答不上来的订阅列在 `failed` 里、退出码 1，它们保持原样。订阅、TMDB 目录和推荐接口返回的 `poster_url` / `backdrop_url` 先暖进 poster_cache 给 `/poster_cache/` 地址，缓存不可用时给 TMDB 原图地址。[回填命令](../../../tools/media_workflows_artwork.py)
+订阅的海报、背景图和年份在每轮运行读到 TMDB 详情时写入。建订阅时 TMDB 答不上来的，用下面的命令补：服务开着也能跑（只拿共享维护锁），和服务一样从环境变量或 `.env` 读 `TMDB_API_KEY`；默认只读一张图都没有的订阅，`--refresh` 全部重读。输出 JSON 汇总，TMDB 答不上来的订阅列在 `failed` 里、退出码 1，它们保持原样。[回填命令](../../../tools/media_workflows_artwork.py)
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_artwork backfill --db /data/media_workflows/runtime.db
 ```
 
-新库创建密钥环后执行检查。已有库使用原件，数据库加密记录所引用的密钥必须存在。备份数据库时另备份 DB 同目录的 `keyring.json`，保留 0400 或 0600 文件权限，按备份批次关联两份文件。恢复演练把密钥环放到隔离备份 DB 的同目录，在启动服务前检查 schema 与 keyring。保密存储密钥副本和旧 STRM 原件，报告仅记录校验结果及版本。[迁移 CLI](../../../tools/media_workflows_migrate.py) · [密钥环实现](../../../integrations/media_workflows/secret_vault.py)
+本地验收迁移和合同（pytest 为每个用例分配临时目录）：
 
 ```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_secrets init --db /data/media_workflows/runtime.db
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_secrets check --db /data/media_workflows/runtime.db
+PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest tests/unit/media_workflows/test_migrations.py tests/unit/media_workflows/test_migration_backup.py tests/integration/media_workflows/test_runtime_storage_setup.py tests/contract/test_native_media_api_contract.py
 ```
 
 ## 配置和检查
 
-1. 把实际 STRM 挂载路径列在 `MEDIA_STRM_ALLOWED_ROOTS`，并确认服务进程具有对应读写权限。新建 profile 时选定其中的输出根，旧库原位接管时保留 Emby 可见的原相对路径。通过 `GET /api/media/config` 取 revision，再用 `PATCH /api/media/config` 的 `patch.strm.base_url` 配置播放器网络可达的 HTTP(S) 服务地址。从播放器所在网络核对 DNS、TLS、代理转发和 GET、HEAD、Range。统一隐藏播放 URL 查询参数，再采集反代日志。[运行时配置 API](../../../admin/routes_media_system.py) · [STRM API](../../../admin/routes_media_strm.py) · [播放路由](../../../api/media_playback.py)
+1. 把实际 STRM 挂载路径列在 `MEDIA_STRM_ALLOWED_ROOTS`，并确认服务进程具有对应读写权限。新建 profile 时选定其中的输出根。通过 `GET /api/media/config` 取 revision，再用 `PATCH /api/media/config` 的 `patch.strm.base_url` 配置播放器网络可达的 HTTP(S) 服务地址。从播放器所在网络核对 DNS、TLS、代理转发和 GET、HEAD、Range。统一隐藏播放 URL 查询参数，再采集反代日志。[运行时配置 API](../../../admin/routes_media_system.py) · [STRM API](../../../admin/routes_media_strm.py) · [播放路由](../../../api/media_playback.py)
 2. 用 SubNotifyHub 管理员会话访问 `GET /api/media/capabilities`、`GET /api/media/health`。先确认启用状态、`subscription_backend`、`backend_instance_id`、DB、worker 和调度状态，再确认需要的 feature 与 search source 可用。用现有 115 凭据入口配置账号，经 `POST /api/media/bindings/verify` 验证，按 `binding_id` 核对目标目录和库存扫描。启用订阅前确认至少有一个适用且可用的来源，以及目标盘空间策略。[系统 API](../../../admin/routes_media_system.py) · [115 管理 API](../../../admin/routes_media_library.py)
 3. 原生模式下，Forward 和 Rex 客户端在各自现有地址通过 `POST /api/v1/login/access-token` 提交本地管理员账号。先在后台更改初始密码。Forward 使用 `X-Forward-Token`，Rex 使用登录返回的 Bearer 会话。Rex 同后端重启可续用会话，切换后端或修改管理员凭据后需重新登录。切换与回滚时核对启动步骤 `rex_bridge: session backend`。若 KV 不可写，先恢复存储并在当前后端重新登录，确认代次已保存后再继续切换。TG 保留原命令和用户门禁。[Forward 登录](../../../forward_bridge/routes_auth.py) · [本地账号门禁](../../../forward_bridge/native_auth.py) · [Rex 会话](../../../rex_bridge/auth.py)
 4. HDHive 手工报价使用当前 TG 用户、聊天和 OAuth 账号。取得报价后，原用户在有效期内确认显示的积分上限，再用结果按钮在私聊领取链接。零积分报价仍可能使用免费次数。相同资源和账号与订阅共用解锁回执。切换前在 `GET /api/media/search/re0/account` 及能力接口检查账号与协议状态，新域名仍须联验。[TG 报价与确认](../../../tg_bot/features/hdhive/handlers.py) · [HDHive 账号 API](../../../admin/routes_media_re0.py)
@@ -70,33 +63,14 @@ CustomLog "logs/media-play-access.log" media_play
 
 原位替换会保留现有 STRM 的属主、属组和 POSIX 访问权限。工作进程无法保留原访问条件时，动作以 `PATH_CONFLICT` 留待处理。全新产物按 0600 创建。在启用 profile 前，用 Emby 的实际运行身份对测试文件执行完整和区间读取，同时核对库刷新回执。[隔离 Linux 共享目录实测](../../evidence/native-media-backend-acceptance.md#实际-emby-读取与刷新)
 
-## 从 MediaHelp 切换
+## 启用原生后端
 
-1. 备份媒体数据库、密钥环和原 STRM。记录旧实例身份、启用任务、活动写入、热榜配置及 baseline、seen、ignore、预算和待定许可。停止 MediaHelp 调度、热榜 poll/backfill 新提交，临时阻断 Forward、Rex、TG 等兼容入口的新写请求。等待旧任务及未决许可对账收尾。
-2. 准备独立运行时并暂停 native 调度。读取健康响应的 `queue_revision`，以其作为 `expected_revision` 调用 `PATCH /api/media/queue`，设置 `scheduler_paused=true`。保留 worker 领取供隔离导入和扫描用。使用脱敏导出和本地账号绑定映射调用 `POST /api/media/imports/mediahelp/preview`，查 Job 并读取 `GET /api/media/imports/{import_id}`。逐项核对冲突、预警和导入摘要后，以当前 revision 和 digest 调用 `POST /api/media/imports/{import_id}/commit`。确认导入订阅暂停且 STRM profile 禁用，扫描实际库存。
+原生后端在本项目里从零配置，不导入 MediaHelp 的订阅或 STRM，也不接管它生成的 STRM 文件。
 
-   `definitions[].field_report` 按旧字段列出转换后的目标、需要重新验证的项目和不适用项。对照 `schedule_report` 核实原 cron、时区和 UTC 触发点。若返回 `LEGACY_SCHEDULE_REVIEW_REQUIRED`，在对应订阅或 STRM profile 的 PATCH 请求里一并提交 `schedule.cron`、`schedule.timezone` 和当前 `expected_revision`。选择手动运行订阅时可保留 `schedule.enabled=false` 并执行 resume。[导入响应示例](../../contracts/native-media-backend-v1.examples.json)
-
-旧订阅的 `video_extensions=null` 与缺失字段均按继承默认视频后缀导入；显式后缀列表继续作为筛选条件。旧版本已经冻结的导入预览不会被改写；确认前重新预览，已导入定义先审阅并通过订阅 API 修正策略。仍需核对旧/新解析器各自支持的后缀集合。
-
-HDR 与视频编码偏好按技术别名评估，`DV`/`dolby_vision`、`HDR10+`/`hdr10_plus`、`HDR Vivid`/`hdr_vivid`、`H265`/`hevc`、`H264`/`avc` 等对应同一证据，优先级沿用列表顺序。配置和历史检查点保留原值；历史已计算结果不会被自动重写，部署修复后重新预览候选再审阅。导入显式legacy_scoring后保留旧大小加分、自定义分辨率顺序和评分开关，按逐字段报告与当前快照复核。
-
-旧 115 映射先核对字段语义。部分 MediaHelp 发行版把 pickcode 写入 `strm_mappings.cloud_file_id` 及 URL 的 `fileId` 参数，同时在 `extra_data.file_id` 保存数字 ID。此时将 URL 参数 `fileId` 配置为 `legacy_playback.query_parameters.pickcode`，将 `extra_data.file_id` 用于 `legacy_artifacts.file_id`，并验证 `extra_data.pickcode` 与旧列/URL 一致。不能把字段名当作身份证据；正式接管还会验证绑定账号及云文件祖先目录。[真实旧库预演](../../evidence/native-media-deployment-preflight.md)
-
-3. 需要旧库原位接管时，以 `POST /api/media/imports/{import_id}/strm-plans` 提交 `direction=adopt`、profile 和待核对相对路径，检查计划及逐项动作。用当前 revision 与 digest 调用 `POST /api/media/plans/{plan_id}/execute`。验证原相对路径、预期自有文件和播放，记录应保留的未知来源或手改文件。保留接管的 plan ID 供显式回滚。[导入及接管 API](../../../admin/routes_media_imports.py) · [计划确认 API](../../../admin/routes_media_plans.py)
-4. 切换前，在旧写入口保持停止期间重新核对旧调度、热榜 poll/backfill 和兼容入口的停写状态，以及活动写入、结果未明写入和未决许可数量。将该次观测填入一个本地 JSON 文件。只填布尔值和非负整数，未知项保留为 `null`。
-
-   ```json
-   {"scheduler_paused":null,"hotlist_submissions_paused":null,"entry_writes_paused":null,"active_writes":null,"unknown_writes":null,"pending_permits":null}
-   ```
-
-   将已核对状态文件和本实例的媒体数据库传给只读预检。工具从同一个 SQLite 快照读取 native 调度开关、队列版本和待核实操作回执。核对输出中的 `backend_instance_id` 与管理端健康响应一致。双方调度重叠会返回 `SCHEDULER_OVERLAP`。观测缺失、停写未生效或尚有在途操作时，按 `reasons` 收尾并重新采集。检查反映取样时的状态，切换前继续保持入口停写。[切换预检](../../../tools/media_workflows_maintenance.py)
-
-   ```bash
-   PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_maintenance cutover-check --db /data/media_workflows/runtime.db --legacy-state /secure-backups/media-cutover/legacy-state.json
-   ```
-
-5. 预检退出码为 0 且 `ready=true` 后，切为 `MEDIA_SUBSCRIPTION_BACKEND=native` 且 `MEDIA_WORKFLOWS_ENABLED=true` 后重启。确认实例身份、能力、待对账项和任务数，恢复已核验的兼容入口及热榜生产端。按隔离验收记录逐条启用订阅和 profile，最后恢复 native 调度。通过实际 Job、产物、投递回执观察第二轮执行。
+1. 设 `MEDIA_WORKFLOWS_ENABLED=true`、`MEDIA_SUBSCRIPTION_BACKEND=native`，配置 `MEDIA_STRM_ALLOWED_ROOTS` 后重启。服务自己建库和密钥（见「初始化与备份」）。
+2. 按「配置和检查」配好 115 账号、搜索来源、订阅默认目录、STRM 任务和 Emby、通知，逐条新建订阅和 STRM 任务。旧 STRM 由新的 STRM 任务从 115 重新生成。
+3. 在授权的测试目录上跑通一轮订阅、转存、整理、STRM、Emby 入库和通知以后再停用 MediaHelp。
+4. 删除 MediaHelp 老接入之前，`MEDIA_SUBSCRIPTION_BACKEND` 还在：要临时退回 MediaHelp，把它改回 `mediahelp` 并重启，原生库和 STRM 原样保留。
 
 ## 点115、re0 与 Telegram 搜索
 
@@ -136,23 +110,11 @@ re0 的普通网页搜索可复用专用 Chrome 会话。在隔离工作树根�
 4. 选择一条未归档的隔离订阅，可保持暂停。新建测试订阅需要已验证的 115 绑定及目标目录。使其有效来源包含 `tg_private`，保持 worker 可领取，向 `POST /api/media/subscriptions/{subscription_id}/search` 提交当前订阅 revision。轮询 `GET /api/media/search-results/{job_id}` 至 `complete=true`，记录 `job_state`、`effective_sources` 与该源的 `status`、`requests`、`pages`、`hits_count` 和 `error_code`。[订阅校验](../../../application/usecases/media_workflows/subscriptions.py) · [私密来源](../../../services/media_workflows/search/telegram_private.py)
 5. 用原数据库及密钥环重启，直接检查 `GET /session` 与频道权限。核对 `state=ready`、`session_revision` 与原会话一致，再用新幂等键运行一次同订阅搜索并核对新 Job 的来源回执。[会话持久化](../../../services/media_workflows/search/telegram_sessions.py)
 
-## 回滚和排查
-
-1. 关闭 native 热榜和兼容入口的新提交。用当前 `queue_revision` 和 `Idempotency-Key` 调用 `PATCH /api/media/queue`，请求体设置 `paused=true` 和 `scheduler_paused=true`。查看任务、未决写入及 outbox 回执，等待在途写入和对账完成。未知结果先查外部任务或目标文件事实。
-2. 需要恢复旧 STRM 地址时，使用原 import 和 adopt plan ID 创建 `direction=rollback` 计划，确认逐项摘要及范围。保持其他入口隔离，用任务列表核对待运行和延迟项，确认暂时恢复领取时只有获准的任务会执行。开放 worker 让回滚计划完成，再暂停队列。验证被接管条目原字节已恢复、原库路径可播及接管 grant 已撤销。其他手改或无法证明归属的文件按计划冲突处理。
-   预览会记录读取该 STRM 时的设备号和 inode。旧预览缺少原文件身份，且尚无可核对的写入回执时，用新幂等键重新预览。回滚后重新接管可取得新授权。重复计划中的 `skip` 动作显示此前实际写入的 plan ID，保留它供后续回滚。[接管计划 API](../specs/2026-11-28-native-media-backend-api.md#7-存量接管)
-
-3. 保持双方调度、热榜和兼容入口停写，用刚核对的旧端状态文件执行回滚预检。命令会在同一数据库快照中检查 native 队列、调度器、仍能推进的任务、已派发但未确认的云写，以及通知与 Emby 刷新。`NATIVE_JOBS_ACTIVE` 时按 `native.active_jobs` 核对任务。`NATIVE_OUTBOX_PENDING` 或 `NATIVE_OUTBOX_DISPATCHING` 时按 `native.outbox` 核对对应渠道。已停止自动重试的历史 `unknown` 投递单列计数，须与原目标核实后决定后续处理。`ready` 只反映取样时刻，native 热榜和入口停写需在实例侧继续保持。[回滚预检回归](../../../tests/unit/media_workflows/test_cutover_check.py)
-
-   ```bash
-   PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m tools.media_workflows_maintenance cutover-check --direction rollback --db /data/media_workflows/runtime.db --legacy-state /secure-backups/media-cutover/legacy-state.json
-   ```
-
-4. 预检退出码为 0 且 `ready=true` 后，切回 `MEDIA_SUBSCRIPTION_BACKEND=mediahelp` 并重启，保持原生队列与调度暂停。确认无播放器继续使用原生地址后，可以关闭 `MEDIA_WORKFLOWS_ENABLED`。验证旧实例能读写预期目录后再恢复旧入口及调度。保留媒体库、工作流 DB、密钥环及 STRM。原位接管通过回滚计划恢复选中项。
+## 排查
 
 | 现象 | 检查和处置 |
 | --- | --- |
-| `MEDIA_SCHEMA_REQUIRED` 或 `MEDIA_SCHEMA_MISMATCH` | 核对程序使用的绝对路径与迁移版本。对现有库先校验备份，按上面的 CLI 执行所需迁移。 |
+| `MEDIA_SCHEMA_REQUIRED` 或 `MEDIA_SCHEMA_MISMATCH` | 核对程序使用的绝对路径。`REQUIRED` 出现在 Emby 代理这类只读进程里，先让服务启动一次建库；`MISMATCH` 多半是更早镜像建的库或镜像回滚后版本对不上，按「初始化与备份」备份后挪走旧库或用 `restore` 换回。 |
 | `MEDIA_KEY_MISSING` 或 `MEDIA_KEY_INVALID` | 核对同目录的 keyring、文件权限和备份批次，检查库中密钥引用。 |
 | `SEARCH_NOT_CONFIGURED` 或账号不可用 | 查看能力和来源排除原因。核对应用配置、账号代及授权状态，更新配置后重新读取来源状态。 |
 | 115 限流、凭据过期或账号变更 | 核对 binding 状态和 revision，以同账号新凭据重新验证。先查 Job 与操作回执中的已派发、已确认和未知状态，再决定可用动作。 |
@@ -199,7 +161,7 @@ D=$(mktemp -d /tmp/media-seed.XXXXXX) && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. 
 
 截至 2026-11-30，本次工作树最新候选是 `subnotifyhub-native-candidate:20261130-search-inventory`，1,447个运行源码与工作树一致，Linux T17与Rapid合并回归为2,557 passed / 1 skipped。部署状态和完整回执见验收记录。现有 Cloudflare Tunnel 只指向 Emby 和 MediaHelp，正式切换前需在获准范围配置原生播放入口，并验证实际 GET/HEAD/Range 与日志查询参数策略。[候选验收](../../evidence/native-media-backend-acceptance.md#最新候选与普通网页进展2026-11-30) · [部署反代预检](../../evidence/2026-11-29-production-proxy-preflight.json)
 
-当前候选另完成完整应用默认/native 两种模式的断网启动，readyz为200并报告外部能力降级。单文件预演使用此前的 `20261129-movie-suffix` 候选，已在真实旧STRM副本上验证接管后和回滚后重启。恢复时保留同一输入、原字节备份、数据库和keyring，沿用原Job及幂等键。原位写入范围及确认状态见单文件方案。[当前候选启动回执](../../evidence/2026-11-30-native-candidate-startup.json) · [单文件预演回执](../../evidence/2026-11-29-onefile-restart-acceptance.json) · [单文件方案](../../evidence/native-media-original-file-rehearsal.md)
+当前候选另完成完整应用默认/native 两种模式的断网启动，readyz为200并报告外部能力降级。（11-29 的旧 STRM 原位接管预演已随 12-06 去掉接管功能作废。）[当前候选启动回执](../../evidence/2026-11-30-native-candidate-startup.json)
 
 
 ## 点115普通网页登录与持久会话

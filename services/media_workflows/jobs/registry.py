@@ -30,8 +30,6 @@ JOB_KINDS = frozenset(
         "transfer.execute",
         "acquisition.offline",
         "resource.unlock",
-        "legacy.preview",
-        "legacy.import",
         "telegram.command",
         "bot.organization",
         "automation.run",

@@ -8,7 +8,6 @@ from uuid import uuid4
 from domain.media_workflows.errors import MediaWorkflowError
 from services.media_workflows.db import Db, SqlTransaction
 from services.media_workflows.stores.events import timestamp
-from services.media_workflows.stores.legacy_links import imported_schedule_review
 
 ACTIVE_RUN_STATES = "'queued','running','waiting_retry','waiting_external','waiting_review','reconciling','cancel_requested'"
 _ROW_VIEW = """SELECT s.*, j.job_id AS latest_job_id, j.result_json AS latest_result,
@@ -35,10 +34,6 @@ def _view(row, *, private: bool = False) -> dict:
     item["target"] = {"binding_id": item.pop("binding_id"), "root_id": item.pop("target_root_id")}
     item["selection"] = json.loads(item.pop("selection_json"))
     item["policy"] = json.loads(item.pop("policy_json"))
-    if "legacy_schedule_review" in item["policy"]:
-        review = item["policy"].pop("legacy_schedule_review")
-        if private:
-            item["legacy_schedule_review"] = review
     sources = json.loads(item.pop("manual_sources_json"))
     if private:
         item["manual_sources"] = sources
@@ -93,18 +88,10 @@ class SubscriptionStore:
         )
 
     async def compatibility_id(self, identifier: str, owner: str) -> str:
-        rows = await self.db.fetchall(
-            """SELECT subscription_id FROM mw_subscriptions WHERE subscription_id=? AND owner_key=?
-               UNION
-               SELECT s.subscription_id FROM mw_legacy_links l JOIN mw_subscriptions s ON s.subscription_id=l.local_id
-               WHERE l.entity_kind='subscription' AND l.external_id=? AND s.owner_key=? LIMIT 2""",
-            (identifier, owner, identifier, owner),
-        )
-        if not rows:
-            raise MediaWorkflowError("NOT_FOUND", "找不到该订阅或已导入的旧标识")
-        if len(rows) > 1:
-            raise MediaWorkflowError("SUBSCRIPTION_AMBIGUOUS", "旧标识对应多个订阅，请从当前订阅列表重新选择")
-        return rows[0]["subscription_id"]
+        row = await self.db.fetchone("SELECT subscription_id FROM mw_subscriptions WHERE subscription_id=? AND owner_key=?", (identifier, owner))
+        if row is None:
+            raise MediaWorkflowError("NOT_FOUND", "找不到该订阅")
+        return row["subscription_id"]
 
     async def get(self, subscription_id: str, owner_key: str, *, tx: SqlTransaction | None = None, private: bool = False) -> dict:
         row = await (tx or self.db).fetchone(
@@ -113,10 +100,7 @@ class SubscriptionStore:
         )
         if row is None:
             raise MediaWorkflowError("NOT_FOUND", "subscription was not found")
-        item = _view(row, private=private)
-        if private and item["created_origin"] == "import" and "legacy_schedule_review" not in item:
-            item["legacy_schedule_review"] = await imported_schedule_review(tx or self.db, "subscription", subscription_id)
-        return item
+        return _view(row, private=private)
 
     async def list(
         self,
@@ -168,8 +152,6 @@ class SubscriptionStore:
         subscription_id = uuid4().hex
         target = data["target"]
         policy = {**data["policy"], "schedule_enabled": data["schedule"]["enabled"]}
-        if origin == "import":
-            policy["legacy_schedule_review"] = data.get("legacy_schedule_review")
         await tx.execute(
             """INSERT INTO mw_subscriptions(subscription_id,owner_key,created_by,created_origin,media_type,tmdb_id,
                title,display_name,binding_id,target_root_id,variant,selection_json,policy_json,strm_profile_id,lifecycle,
@@ -199,8 +181,6 @@ class SubscriptionStore:
     async def replace_in(self, tx: SqlTransaction, subscription_id: str, owner_key: str, data: dict, now: int) -> None:
         target = data["target"]
         policy = {**data["policy"], "schedule_enabled": data["schedule"]["enabled"]}
-        if "legacy_schedule_review" in data:
-            policy["legacy_schedule_review"] = data["legacy_schedule_review"]
         await tx.execute(
             """UPDATE mw_subscriptions SET title=?,display_name=?,binding_id=?,target_root_id=?,variant=?,selection_json=?,
                policy_json=?,strm_profile_id=?,lifecycle=?,completion=?,updated_at_ms=?,revision=revision+1

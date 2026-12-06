@@ -1,9 +1,9 @@
 """Matched backups of the native media database and its keyring around a migration, and putting one back.
 
 Migrations are checksummed per version, so code older than the database refuses it: rolling an image back needs the
-database and keyring.json from before the migration, together. tools.media_workflows_migrate apply writes one batch
-into backups/ beside the database before it runs pending migrations; restore checks a batch and swaps it in. Both run
-under the exclusive maintenance lock, so the service has to be stopped.
+database and keyring.json from before the migration, together. prepare_database (the service at start, and
+tools.media_workflows_migrate apply) writes one batch into backups/ beside the database before it runs pending
+migrations; restore checks a batch and swaps it in. Both hold the exclusive maintenance lock while they write.
 """
 
 import hashlib
@@ -14,13 +14,16 @@ import sqlite3
 import stat
 import tempfile
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 from domain.media_workflows.errors import MediaWorkflowError
 from integrations.media_workflows.secret_vault import MediaSecretVault, keyring_path
 from integrations.media_workflows.sqlite_readonly import read_snapshot
-from services.media_workflows.migrations import SCRIPTS, recorded_version
+from services.media_workflows import migrations
+from services.media_workflows.jobs.retention import offline_maintenance_guard
+from services.media_workflows.migrations import recorded_version
 
 BACKUPS = "backups"
 MANIFEST = "manifest.json"
@@ -97,7 +100,7 @@ def backup_before_migration(db_path: Path) -> Path | None:
     path = Path(db_path).resolve()
     if not path.is_file():
         return None
-    current, target = recorded_version(path), len(SCRIPTS)
+    current, target = recorded_version(path), len(migrations.SCRIPTS)
     if current == target:
         return None
     root = path.parent / BACKUPS
@@ -112,6 +115,30 @@ def backup_before_migration(db_path: Path) -> Path | None:
         raise
     _fsync_directory(root)
     return batch
+
+
+@dataclass(frozen=True)
+class PreparedDatabase:
+    created: bool
+    applied: tuple[int, ...]
+    current_version: int
+    backup: Path | None
+
+
+def prepare_database(db_path: Path) -> PreparedDatabase | None:
+    """Create the database, or back it up and run its pending migrations; None when it already has all of them.
+
+    A current database is only read, without the exclusive lock, so a process that has it open does not block a restart.
+    """
+    path = Path(db_path)
+    if path.is_file() and recorded_version(path) == len(migrations.SCRIPTS):
+        return None
+    created = not path.is_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with offline_maintenance_guard(path):
+        batch = backup_before_migration(path)
+        report = migrations.apply_pending(path)
+    return PreparedDatabase(created=created, applied=report.applied, current_version=report.current_version, backup=batch)
 
 
 def _write_batch(path: Path, staging: Path, current: int, target: int) -> None:

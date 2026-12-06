@@ -154,9 +154,7 @@ class StrmCommands:
                 fields = [{"loc": list(item["loc"]), "type": item["type"]} for item in exc.errors(include_input=False)]
                 raise MediaWorkflowError("VALIDATION_ERROR", "invalid STRM profile", details={"fields": fields}) from None
             safe_output_path(Path(profile.output_root), ".strm-check", self.allowed_roots)
-            schedule_patch = patch.get("schedule")
-            schedule_confirmed = isinstance(schedule_patch, dict) and {"cron", "timezone"} <= schedule_patch.keys()
-            result = await self.store.update(profile_id, profile, expected_revision, tx=tx, schedule_confirmed=schedule_confirmed)
+            result = await self.store.update(profile_id, profile, expected_revision, tx=tx)
             return 200, await self._save_schedule(tx, result)
 
         if {"binding_id", "cloud_root_id"} & patch.keys():
@@ -470,7 +468,7 @@ class StrmHandlers:
         # A previous attempt can confirm a reused artifact without creating a new write receipt.
         confirmed = await self.db.fetchall(
             """SELECT json_extract(before_json,'$.file_ref.file_id') AS file_id,kind FROM mw_plan_actions
-               WHERE plan_id=? AND state='confirmed' AND kind IN ('remove_strm','write_strm','relocate_strm','adopt_strm')""",
+               WHERE plan_id=? AND state='confirmed' AND kind IN ('remove_strm','write_strm','relocate_strm')""",
             (plan["plan_id"],),
         )
         return {row["file_id"] for row in confirmed}, {row["file_id"] for row in confirmed if row["kind"] != "remove_strm"}
@@ -500,7 +498,7 @@ class StrmHandlers:
             completed = await self.cleanup.apply(execution.claim, profile, file_ref, action["before"], action["after"], action["operation_key"])
             verified.add(file_ref["file_id"])
             return completed
-        if action["kind"] in {"write_strm", "relocate_strm", "adopt_strm"}:
+        if action["kind"] in {"write_strm", "relocate_strm"}:
             return await self._write_action(execution, plan, action, verified, committed, result, step)
         raise MediaWorkflowError("ACTION_NOT_SUPPORTED", "unknown STRM plan action")
 
@@ -522,9 +520,6 @@ class StrmHandlers:
         if profile["mode"] == "raw" and await self.generator.is_staged_file(profile, file_ref["file_id"]):
             raise MediaWorkflowError("SOURCE_CHANGED", "STRM source is in a managed staging directory")
         expected = {key: before[key] for key in ("artifact_id", "relative_path", "revision", "content_sha256") if key in before}
-        adopt_digest = before.get("legacy_digest") if action["kind"] == "adopt_strm" else None
-        if action["kind"] == "adopt_strm" and not adopt_digest:
-            raise MediaWorkflowError("PLAN_STALE", "legacy STRM adoption requires verified original content evidence")
         verified.add(file_ref["file_id"])
         result["verified_files"] = len(verified)
         pending = (file_ref["file_id"], after["relative_path"]) if file_ref["file_id"] not in committed else None
@@ -536,7 +531,6 @@ class StrmHandlers:
             after["relative_path"],
             operation_key=action["operation_key"],
             expected=expected or None,
-            adopt_digest=adopt_digest,
         )
         committed.add(file_ref["file_id"])
         return completed
@@ -546,7 +540,7 @@ class StrmHandlers:
             job = await execution.store.assert_fence(tx, execution.claim)
             changed = await tx.fetchone(
                 """SELECT count(*) FROM mw_operation_receipts WHERE job_id=? AND state='confirmed'
-                   AND kind IN ('write_strm','relocate_strm','adopt_strm','remove_strm') AND json_extract(receipt_json,'$.changed')=1""",
+                   AND kind IN ('write_strm','relocate_strm','remove_strm') AND json_extract(receipt_json,'$.changed')=1""",
                 (job["job_id"],),
             )
             result = {**result, "changed": changed[0]}
@@ -595,7 +589,7 @@ class StrmHandlers:
         return await self._reconcile(execution, profile)
 
     async def control_plan(self, execution: JobExecution, plan: dict) -> JobOutcome:
-        if plan["kind"] not in {"strm", "strm_cleanup", "strm_adopt"}:
+        if plan["kind"] not in {"strm", "strm_cleanup"}:
             return await control_outcome(execution)
         return await self._reconcile(execution, plan["inputs"]["profile"])
 

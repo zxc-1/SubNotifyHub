@@ -158,7 +158,7 @@ class StrmConversionCommands:
             """SELECT 1 FROM mw_artifacts WHERE path_key=?
                UNION ALL SELECT 1 FROM mw_share_play_sources WHERE path_key=?
                UNION ALL SELECT 1 FROM mw_operation_receipts
-                 WHERE kind IN ('write_strm','relocate_strm','adopt_strm','remove_strm')
+                 WHERE kind IN ('write_strm','relocate_strm','remove_strm')
                    AND state IN ('prepared','dispatched','unknown')
                    AND (json_extract(intent_json,'$.path_key')=? OR json_extract(intent_json,'$.old_path_key')=?)
                LIMIT 1""",

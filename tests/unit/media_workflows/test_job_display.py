@@ -44,13 +44,3 @@ async def test_queue_and_history_show_frozen_names_and_business_types_after_reop
             assert {row["job_id"]: (row.get("task_name"), row.get("task_type")) for row in page} == expected
     finally:
         await db.close()
-
-
-async def test_legacy_previews_name_the_instance_they_read():
-    """几个旧实例的导入预览并排时，靠任务名里的实例名区分。"""
-    from services.media_workflows.jobs.display import job_display
-
-    home = job_display("legacy.preview", {"source_instance_id": "mediahelp-home"})
-    assert home == {"task_name": "旧数据导入预览（mediahelp-home）", "task_type": "legacy.preview"}
-    assert job_display("legacy.preview", '{"source_instance_id": "mediahelp-office"}')["task_name"] == "旧数据导入预览（mediahelp-office）"
-    assert job_display("legacy.preview", {})["task_name"] == "旧数据导入预览"

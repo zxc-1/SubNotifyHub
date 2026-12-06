@@ -215,18 +215,8 @@ async def test_analysis_retries_with_its_original_quality_snapshot_after_config_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("field", "label"),
-    [
-        ("exclude_resolution", "1080p"),
-        ("exclude_resolutions", "1080p"),
-        ("exclude_hdr", "HDR10"),
-        ("exclude_hdr_types", "HDR10"),
-        ("exclude_video_codec", "x265"),
-        ("exclude_codecs", "H.265"),
-    ],
-)
-async def test_imported_flat_quality_exclusions_reach_analysis_share_selection_and_inventory(analysis_api, monkeypatch, field, label):
+@pytest.mark.parametrize("label", ["1080p", "HDR10", "x265", "H.265"])
+async def test_quality_exclusions_reach_analysis_share_selection_and_inventory(analysis_api, monkeypatch, label):
     client, runtime, target, request = analysis_api
 
     async def search(url, params, timeout):
@@ -244,43 +234,18 @@ async def test_imported_flat_quality_exclusions_reach_analysis_share_selection_a
         "pansou",
         {"search": {"sources": [{"id": "pansou", "enabled": True}], "pansou": {"base_url": "https://fixture.invalid"}}},
     )
-    source = {
-        "id": "show",
+    body = {
         "media_type": "tv",
         "tmdb_id": 42,
         "title": "Show",
-        "cloud_account_id": "old",
-        "root_id": "0",
-        field: [label],
+        "target": target,
+        "lifecycle": "paused",
+        "policy": {"quality": {"min_resolution": None, "excluded_keywords": [label]}},
     }
-    preview = await _request(
-        client,
-        "POST",
-        "imports/mediahelp/preview",
-        status=202,
-        key="import-preview",
-        body={"source_instance_id": "legacy", "binding_mapping": {"old": target["binding_id"]}, "subscriptions": [source]},
-    )
-    import_id = (await _run(client, runtime, preview["job_id"]))["result"]["import_id"]
-    route = f"imports/{import_id}"
-    report = await _request(client, "GET", route)
-    assert report["conflicts"] == []
-    assert report["definitions"][0]["field_report"][field] == {
-        "status": "converted",
-        "target": "policy.quality.excluded_keywords",
-        "value": [label],
-    }
-    commit = await _request(
-        client,
-        "POST",
-        route + "/commit",
-        status=202,
-        key="import",
-        body={"digest": report["digest"], "expected_revision": report["revision"]},
-    )
-    (mapping,) = (await _run(client, runtime, commit["job_id"]))["result"]["mappings"]
-    subscription_route = f"subscriptions/{mapping['local_id']}"
+    created = (await _request(client, "POST", "subscriptions", status=201, key="create", body=body))["subscription"]
+    subscription_route = f"subscriptions/{created['subscription_id']}"
     item = await _request(client, "GET", subscription_route)
+    assert item["policy"]["quality"]["excluded_keywords"] == [label]
     policy = item["policy"]["quality"]
     await _config(client, "analysis-policy", {"subscription_defaults": {"quality": policy}})
     analysis = await _request(client, "POST", "analyses", status=202, key="analyze", body=request)

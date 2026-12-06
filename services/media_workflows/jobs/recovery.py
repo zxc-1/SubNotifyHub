@@ -3,7 +3,7 @@
 from domain.media_workflows.errors import MediaWorkflowError
 from services.media_workflows.jobs.registry import JobExecution, JobOutcome
 
-_READ_JOBS = {"library.scan", "library.analyze", "share.analyze", "subscription.search", "plan.build", "strm.cleanup_preview", "legacy.preview"}
+_READ_JOBS = {"library.scan", "library.analyze", "share.analyze", "subscription.search", "plan.build", "strm.cleanup_preview"}
 
 
 def read_error_outcome(execution: JobExecution, error: MediaWorkflowError, result: dict | None = None) -> JobOutcome:

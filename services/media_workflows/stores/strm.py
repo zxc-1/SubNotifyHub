@@ -16,7 +16,6 @@ from domain.media_workflows.library import CloudEntry
 from services.media_workflows.config import ConfigSection, PostprocessConfig, ServiceUrl
 from services.media_workflows.db import Db, SqlTransaction
 from services.media_workflows.stores.events import timestamp, wall_time_ms
-from services.media_workflows.stores.legacy_links import imported_schedule_review
 from services.media_workflows.stores.schedules import CronSchedule
 from services.media_workflows.strm.templates import DEFAULT_FILENAME_TEMPLATE, validate_filename_template
 
@@ -107,7 +106,6 @@ def _profile_view(row) -> dict:
     profile.update(json.loads(profile.pop("options_json")))
     profile.setdefault("simple_naming", True)
     profile.setdefault("raw_account_label", None)
-    profile.pop("legacy_schedule_review", None)
     profile["enabled"] = bool(profile["enabled"])
     for key in ("created", "updated", "archived", "last_run", "next_run"):
         profile[f"{key}_at"] = timestamp(profile.pop(f"{key}_at_ms", None))
@@ -125,16 +123,10 @@ class StrmStore:
         self.db = db
         self.current_credential_ref = current_credential_ref
 
-    async def create(
-        self,
-        profile: StrmProfile,
-        *,
-        tx: SqlTransaction | None = None,
-        legacy_schedule_review: str | None = None,
-    ) -> dict:
+    async def create(self, profile: StrmProfile, *, tx: SqlTransaction | None = None) -> dict:
         if tx is None:
             async with self.db.transaction() as transaction:
-                return await self.create(profile, tx=transaction, legacy_schedule_review=legacy_schedule_review)
+                return await self.create(profile, tx=transaction)
         await self._binding(tx, profile.binding_id)
         profile_id = f"profile_{uuid4().hex}"
         now = wall_time_ms()
@@ -148,7 +140,7 @@ class StrmStore:
                 profile.cloud_root_id,
                 profile.output_root,
                 profile.mode,
-                self._options(profile, legacy_schedule_review, await self._account_label(tx, profile)),
+                self._options(profile, await self._account_label(tx, profile)),
                 int(profile.enabled),
                 now,
                 now,
@@ -167,10 +159,9 @@ class StrmStore:
             raise MediaWorkflowError("CREDENTIAL_UNAVAILABLE", "cloud binding is unavailable")
 
     @staticmethod
-    def _options(profile: StrmProfile, legacy_schedule_review: str | None, account_label: str | None) -> str:
+    def _options(profile: StrmProfile, account_label: str | None) -> str:
         fields = {"name", "binding_id", "cloud_root_id", "output_root", "mode", "enabled"}
         options = profile.model_dump(mode="json", exclude=fields)
-        options["legacy_schedule_review"] = legacy_schedule_review
         options["raw_account_label"] = account_label
         return json.dumps(options, ensure_ascii=False, separators=(",", ":"))
 
@@ -187,19 +178,6 @@ class StrmStore:
         if name and name.strip(" .") == name and ".." not in name and len(name.encode()) <= 80 and not re.search(r'[\\/:*?"<>|\x00-\x1f\x7f]', name):
             return name
         return row["provider_id"] + "-" + sha256(profile.binding_id.encode()).hexdigest()[:12]
-
-    @staticmethod
-    async def _legacy_schedule_review(tx: SqlTransaction, profile_id: str) -> str | None:
-        stored = await tx.fetchone(
-            """SELECT json_type(options_json,'$.legacy_schedule_review') AS recorded,
-                      json_extract(options_json,'$.legacy_schedule_review') AS reason
-               FROM mw_strm_profiles WHERE profile_id=?""",
-            (profile_id,),
-        )
-        if stored["recorded"] is not None:
-            return stored["reason"]
-
-        return await imported_schedule_review(tx, "strm_profile", profile_id)
 
     async def get(self, profile_id: str, *, tx: SqlTransaction | None = None) -> dict:
         executor = tx if tx is not None else self.db
@@ -246,7 +224,6 @@ class StrmStore:
         expected_revision: int,
         *,
         tx: SqlTransaction,
-        schedule_confirmed: bool = False,
     ) -> dict:
         old = await self.get(profile_id, tx=tx)
         self.check_revision(old, expected_revision)
@@ -257,10 +234,6 @@ class StrmStore:
             if changes_ownership and await tx.fetchone("SELECT 1 FROM mw_artifacts WHERE profile_id=? AND state<>'revoked' LIMIT 1", (profile_id,)):
                 raise MediaWorkflowError("PROFILE_REQUIRES_NEW", "create a new profile to change artifact ownership")
             await self.check_idle(tx, profile_id)
-        review = None if schedule_confirmed else await self._legacy_schedule_review(tx, profile_id)
-        starting_schedule = profile.enabled and profile.schedule.enabled and not (old["enabled"] and old["schedule"]["enabled"])
-        if review and starting_schedule:
-            raise MediaWorkflowError("LEGACY_SCHEDULE_REVIEW_REQUIRED", "请选择旧 STRM 任务的计划表达式和时区", details={"reason": review})
         await self._binding(tx, profile.binding_id)
         label = old.get("raw_account_label")
         if profile.binding_id != old["binding_id"] or not label or profile.simple_naming or profile.mode != "raw":
@@ -274,7 +247,7 @@ class StrmStore:
                 profile.cloud_root_id,
                 profile.output_root,
                 profile.mode,
-                self._options(profile, review, label),
+                self._options(profile, label),
                 int(profile.enabled),
                 wall_time_ms(),
                 profile_id,
@@ -367,18 +340,6 @@ class StrmStore:
             (profile["binding_id"], profile["mapping_set_id"]),
         )
         return [dict(row) for row in rows]
-
-    async def adopted_path(self, profile_id: str, binding_id: str, file_id: str) -> str | None:
-        row = await self.db.fetchone(
-            """SELECT a.relative_path FROM mw_artifacts a WHERE a.profile_id=? AND a.binding_id=? AND a.file_id=?
-               AND a.state IN ('committed','missing','conflict') AND EXISTS(
-                 SELECT 1 FROM mw_operation_receipts r WHERE r.kind='adopt_strm' AND r.state='confirmed'
-                   AND r.binding_id=a.binding_id AND json_extract(r.intent_json,'$.artifact_id')=a.artifact_id
-                   AND json_extract(r.intent_json,'$.relative_path')=a.relative_path
-               )""",
-            (profile_id, binding_id, file_id),
-        )
-        return row["relative_path"] if row else None
 
     async def resolve_artifact(self, artifact_id: str, *, absolute_path: str | None = None) -> CloudEntry | None:
         reference = self.current_credential_ref() if self.current_credential_ref else None

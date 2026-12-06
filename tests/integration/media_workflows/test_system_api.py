@@ -262,20 +262,19 @@ async def test_config_directory_save_rechecks_state_after_reading_the_drive(medi
     assert await runtime.db.fetchone("SELECT request_key FROM mw_idempotency WHERE request_key='racing-target'") is None
 
 
-async def test_anonymous_request_and_unknown_schema_do_not_create_runtime(tmp_path):
+async def test_anonymous_request_is_rejected_while_the_service_creates_its_database(tmp_path):
     from tests.media_workflows_support import build_test_app
 
-    for authenticated, expected in ((False, 401), (True, 503)):
-        path = tmp_path / "missing.db"
+    path = tmp_path / "created.db"
+    for authenticated, expected in ((False, 401), (True, 200)):
         app = build_test_app(path, enabled=True, authenticated=authenticated)
         async with app.router.lifespan_context(app), httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             result = await client.get("/api/media/config")
             assert result.status_code == expected
             if authenticated:
-                assert result.json()["error"]["code"] == "MEDIA_SCHEMA_REQUIRED"
                 cap = (await client.get("/api/media/capabilities")).json()["data"]
-                assert cap["backend_instance_id"] is None
-    assert not path.exists()
+                assert cap["backend_instance_id"] == app.state.media_workflows.backend_instance_id
+    assert path.is_file()
 
 
 async def test_analysis_and_organization_routes_use_mounted_runtime(media_client):

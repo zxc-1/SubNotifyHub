@@ -15,7 +15,6 @@ from application.usecases.media_workflows.deliveries import DeliveryCommands
 from application.usecases.media_workflows.directory_actions import DirectoryActions
 from application.usecases.media_workflows.emby_deletions import EmbyDeletions
 from application.usecases.media_workflows.emby_servers import EmbyServers
-from application.usecases.media_workflows.imports import ImportCommands
 from application.usecases.media_workflows.jobs import JobCommands
 from application.usecases.media_workflows.library import LibraryCommands
 from application.usecases.media_workflows.manual_resource import ManualResourceCommands
@@ -71,8 +70,6 @@ from services.media_workflows.jobs.runner import JobRunner
 from services.media_workflows.jobs.scheduler import Scheduler
 from services.media_workflows.jobs.task_center import RapidTaskCenter, TaskCenter
 from services.media_workflows.library.analyzer import Analyzer
-from services.media_workflows.library.legacy_adoption import LegacyAdoption
-from services.media_workflows.library.legacy_import import LegacyImportService
 from services.media_workflows.library.matcher import MediaMatcher
 from services.media_workflows.library.organizer import Organizer
 from services.media_workflows.library.planner import OrganizationPlanner
@@ -81,6 +78,7 @@ from services.media_workflows.library.share_analysis import ShareWorkbench
 from services.media_workflows.library.share_receive import ShareReceiveJobs
 from services.media_workflows.library.staging import StagingService
 from services.media_workflows.life_monitor import LifeMonitor
+from services.media_workflows.migration_backup import prepare_database
 from services.media_workflows.search.normalizer import ResourceNormalizer
 from services.media_workflows.search.policy import SOURCE_IDS
 from services.media_workflows.search.re0_account import Re0AccountService
@@ -115,6 +113,7 @@ class MediaWorkflowsRuntime:
         *,
         tasks: TaskRegistry | None = None,
         background: bool = True,
+        prepare_storage: bool = True,
         drive_factory=Pan115Drive,
         rapid=None,
         crawler_pool=None,
@@ -139,6 +138,8 @@ class MediaWorkflowsRuntime:
         self.enabled = bool(getattr(settings, "MEDIA_WORKFLOWS_ENABLED", False))
         self.backend = getattr(settings, "MEDIA_SUBSCRIPTION_BACKEND", "mediahelp")
         self.background = background
+        # The service creates and upgrades the database and keyring at start; a helper process (the Emby proxy) only opens them.
+        self.prepare_storage = prepare_storage
         self.tasks = tasks if tasks is not None else TaskRegistry()
         self.db: Db | None = None
         self.vault: MediaSecretVault | None = None
@@ -176,9 +177,9 @@ class MediaWorkflowsRuntime:
             cfg = MediaConfig.model_validate((await self.config.get())["values"])
             roots = self._install_library(cfg)
             writer, generator, cleanup, matcher, planner, organizer = self._install_strm_and_analysis(roots)
-            adoption, receive = self._install_share_and_lifecycle(roots, writer, matcher)
+            receive = self._install_share_and_lifecycle(roots, writer, matcher)
             strm_handlers = self._install_strm_tasks(generator, cleanup)
-            self._install_plans(strm_handlers, planner, organizer, adoption, receive)
+            self._install_plans(strm_handlers, planner, organizer, receive)
             self._install_serving(cfg, log)
             await self._go_live(cfg)
         except BaseException:
@@ -188,12 +189,18 @@ class MediaWorkflowsRuntime:
     async def _open_storage(self) -> bool:
         path, _ = resolve_file_with_data_fallback(self.settings.MEDIA_WORKFLOWS_DB_PATH, fallback_name="media_workflows/runtime.db")
         try:
+            if self.prepare_storage:
+                prepared = await asyncio.to_thread(prepare_database, Path(path))
+                if prepared is not None:
+                    MediaBusinessLog().storage_prepared(prepared)
             if Path(path).is_file():
                 self._maintenance_lock.enter_context(runtime_maintenance_guard(path))
             self.db = await Db.open(Path(path))
             self.config = ConfigStore(self.db)
             self.backend_instance_id = await self.config.backend_identity()
-            self.vault = await asyncio.to_thread(MediaSecretVault.open, path)
+            # initialize creates the keyring only while the database holds no ciphertext; otherwise it opens like open does.
+            open_vault = MediaSecretVault.initialize if self.prepare_storage else MediaSecretVault.open
+            self.vault = await asyncio.to_thread(open_vault, path)
         except MediaWorkflowError as exc:
             self._maintenance_lock.close()
             self.reason = exc.code
@@ -264,7 +271,7 @@ class MediaWorkflowsRuntime:
         return writer, generator, cleanup, matcher, planner, organizer
 
     def _install_share_and_lifecycle(self, roots: tuple[Path, ...], writer: ArtifactWriter, matcher: MediaMatcher):
-        adoption, receive = self._install_subscription_workflows(roots, writer, matcher)
+        receive = self._install_subscription_workflows(writer, matcher)
         self.playback_copies = PlaybackCopies(
             self.db, self.jobs, self.receipts, self.secrets, self.drive, self.share_workbench.sources, background=self.background
         )
@@ -284,7 +291,7 @@ class MediaWorkflowsRuntime:
         )
         self.registry.register("maintenance.run", self.maintenance.execute, control=self.maintenance.control)
         self.registry.register("subscription.cleanup", self.subscription_lifecycle.handle, control=self.subscription_lifecycle.control)
-        return adoption, receive
+        return receive
 
     def _install_strm_tasks(self, generator: StrmGenerator, cleanup: StrmCleanup) -> StrmHandlers:
         strm_handlers = StrmHandlers(generator, cleanup, self.plans, self.outbox)
@@ -303,13 +310,12 @@ class MediaWorkflowsRuntime:
         )
         return strm_handlers
 
-    def _install_plans(self, strm_handlers: StrmHandlers, planner: OrganizationPlanner, organizer: Organizer, adoption, receive) -> None:
+    def _install_plans(self, strm_handlers: StrmHandlers, planner: OrganizationPlanner, organizer: Organizer, receive) -> None:
         builders = PlanBuilders(
             {
                 "strm": strm_handlers.preview,
                 "organize": planner.handle,
                 "share_receive": self.share_workbench.build_receive_plan,
-                "strm_adopt": adoption.handle_preview,
             }
         )
         self.registry.register("plan.build", builders.handle)
@@ -321,8 +327,6 @@ class MediaWorkflowsRuntime:
             organize_control=organizer.reconcile_plan,
             share_receive=receive.execute_plan,
             share_receive_control=receive.reconcile_plan,
-            strm_adopt=adoption.execute_plan,
-            strm_adopt_control=adoption.reconcile_plan,
         )
         self.plan_commands = PlanCommands(self.plans, self.jobs, self.requests, dispatcher)
         self.automations = AutomationTasks(self.db, self.jobs, self.requests, self.schedules, self.plans, self.analysis, self.secrets, self.drive)
@@ -383,7 +387,7 @@ class MediaWorkflowsRuntime:
     async def re0_config(self):
         return MediaConfig.model_validate((await self.config.get())["values"]).search.re0
 
-    def _install_subscription_workflows(self, roots, writer, matcher):
+    def _install_subscription_workflows(self, writer, matcher):
         sources = ShareSources(account_drive=self.drive)
         self.share_workbench = ShareWorkbench(sources, self.plans, self.secrets, self.jobs, self.requests, matcher=matcher, drive=self.drive)
         staging = StagingService(self.drive, self.jobs, self.receipts)
@@ -403,13 +407,6 @@ class MediaWorkflowsRuntime:
             job_available=lambda kind: kind in self.registry.kinds,
         )
         self.subscription_commands.register(self.registry)
-        self.imports = LegacyImportService(
-            self.db, self.jobs, self.subscriptions, self.strm_store, self.schedules, config=self.config, allowed_roots=roots, secrets=self.secrets
-        )
-        adoption = LegacyAdoption(self.imports, self.plans, writer, self.drive, self.grants, self.secrets, self.jobs)
-        self.import_commands = ImportCommands(self.imports, self.jobs, self.requests, adoption=adoption)
-        self.registry.register("legacy.preview", self.imports.handle_preview)
-        self.registry.register("legacy.import", self.imports.handle_commit)
         self.retention = RetentionService(self.db)
         facade = self.rapid.facade if self.rapid else None
         rapid_center = RapidTaskCenter(facade) if facade else None
@@ -478,7 +475,7 @@ class MediaWorkflowsRuntime:
             reconcile_unlock=self._reconcile_unlock,
         )
         self.pipeline.register(self.registry)
-        return adoption, receive
+        return receive
 
     async def _unlock(self, execution, hit, config, query, *, reconcile: bool = False):
         owner = execution.job["owner_key"]

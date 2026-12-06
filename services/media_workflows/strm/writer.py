@@ -19,7 +19,7 @@ from services.media_workflows.strm.grants import GrantService
 from services.media_workflows.strm.paths import output_parent, path_key, safe_output_path
 from services.media_workflows.strm.url_parameters import playback_url, source_query
 
-_KINDS = "'write_strm','relocate_strm','adopt_strm','remove_strm'"
+_KINDS = "'write_strm','relocate_strm','remove_strm'"
 _MAX_STRM_BYTES = 16384
 
 
@@ -65,16 +65,13 @@ def _check_expected(artifact, expected: dict | None) -> None:
             raise MediaWorkflowError("PLAN_STALE", "managed STRM changed after preview")
 
 
-def _check_existing_files(artifact, relocating: bool, expected_file: LocalFile | None, target_file: LocalFile | None, adopt_digest: str | None) -> None:
-    """Local files at the old and new paths must match the recorded artifact or the declared adoption."""
+def _check_existing_files(artifact, relocating: bool, expected_file: LocalFile | None, target_file: LocalFile | None) -> None:
+    """Local files at the old and new paths must match the recorded artifact; a file this instance does not own is never replaced."""
     if artifact and artifact["state"] != "revoked" and expected_file:
         receipt = json.loads(artifact["receipt_json"] or "{}")
         if expected_file.digest != artifact["content_sha256"] or (receipt.get("identity") and expected_file.identity != receipt["identity"]):
             raise _conflict()
     if target_file and (not artifact or relocating or artifact["state"] == "revoked"):
-        if relocating or adopt_digest is None or target_file.digest != adopt_digest:
-            raise _conflict()
-    if adopt_digest is not None and (not target_file or target_file.digest != adopt_digest):
         raise _conflict()
 
 
@@ -125,15 +122,11 @@ class ArtifactWriter:
         content: bytes | None = None,
         *,
         operation_key: str | None = None,
-        adopt_digest: str | None = None,
-        adopt_identity: list[int] | None = None,
         expected: dict | None = None,
     ) -> dict:
         root = Path(profile["output_root"])
         target_path = safe_output_path(root, relative_path, self.roots)
-        operation_key, content, outcome = await self._reserve(
-            claim, profile, file_id, relative_path, target_path, content, operation_key, adopt_digest, adopt_identity, expected
-        )
+        operation_key, content, outcome = await self._reserve(claim, profile, file_id, relative_path, target_path, content, operation_key, expected)
         if outcome is not None:
             return outcome
         assert operation_key is not None and content is not None
@@ -160,8 +153,6 @@ class ArtifactWriter:
         target: Path,
         content: bytes | None,
         operation_key: str | None,
-        adopt_digest: str | None,
-        adopt_identity: list[int] | None,
         expected: dict | None,
     ) -> tuple[str | None, bytes | None, dict | None]:
         async with self.db.transaction() as tx:
@@ -187,13 +178,11 @@ class ArtifactWriter:
             old_key = artifact["path_key"] if artifact else key
             active = await self._pending(tx, identity, key, old_key)
             if active:
-                return await self._resume_active(tx, claim, profile, identity, key, active, operation_key, adopt_identity, content)
+                return await self._resume_active(tx, claim, profile, identity, key, active, operation_key, content)
             _check_expected(artifact, expected)
             await self.jobs.assert_fence(tx, claim, for_dispatch=True)
             root = Path(profile["output_root"])
             target_file = self.inspect(root, relative)
-            if adopt_identity is not None and (not target_file or target_file.identity != adopt_identity):
-                raise _conflict()
             relocating = bool(artifact and artifact["state"] == "committed" and artifact["absolute_path"] != str(target))
             if relocating and old_key == key:
                 raise _conflict()
@@ -201,7 +190,7 @@ class ArtifactWriter:
             old_root = self._root(dict(artifact)) if relocating else root
             old_file = self.inspect(old_root, old_path) if old_path else None
             expected_file = old_file if relocating else target_file
-            _check_existing_files(artifact, relocating, expected_file, target_file, adopt_digest)
+            _check_existing_files(artifact, relocating, expected_file, target_file)
             content, unchanged = await self._unchanged_commit_in(tx, claim, profile, file_id, relative, identity, artifact, relocating, target_file, content)
             if unchanged is not None:
                 return None, None, unchanged
@@ -209,7 +198,7 @@ class ArtifactWriter:
             revision = artifact["revision"] if artifact else 0
             request_identity = f"{claim.job_id}\0{identity}\0{key}\0{revision}"
             operation = operation_key or f"strm_{hashlib.sha256(request_identity.encode()).hexdigest()}"
-            kind = "relocate_strm" if relocating else "adopt_strm" if adopt_digest is not None else "write_strm"
+            kind = "relocate_strm" if relocating else "write_strm"
             intent = {
                 "artifact_id": identity,
                 "profile_id": profile["profile_id"],
@@ -257,7 +246,6 @@ class ArtifactWriter:
         key: str,
         active,
         operation_key: str | None,
-        adopt_identity: list[int] | None,
         content: bytes | None,
     ) -> tuple[str, bytes, None]:
         """Continue the unfinished write that already owns this artifact and path."""
@@ -265,8 +253,6 @@ class ArtifactWriter:
         if (intent["artifact_id"], intent["path_key"]) != (identity, key) or active["kind"] == "remove_strm":
             raise MediaWorkflowError("STRM_MAPPING_PENDING", "another STRM operation owns this path", retryable=True)
         if operation_key is not None and operation_key != active["operation_key"] and active["job_id"] == claim.job_id:
-            raise _conflict()
-        if adopt_identity is not None and adopt_identity != intent.get("before_identity"):
             raise _conflict()
         content = await self._content(tx, profile, identity, content, claim)
         if hashlib.sha256(content).hexdigest() != intent["digest"]:

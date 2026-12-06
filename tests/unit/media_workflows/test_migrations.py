@@ -1,6 +1,5 @@
 import asyncio
 import json
-import shutil
 import sqlite3
 import sys
 from contextlib import closing
@@ -8,123 +7,12 @@ from contextlib import closing
 import pytest
 
 from services.media_workflows.migrations import SCRIPTS
+from tests.media_workflows_support import add_test_migration
 
 pytestmark = pytest.mark.asyncio
-# Every registered script is applied in order; the newest one adds subscription artwork.
+# Every registered script is applied in order; 001 is the folded baseline.
 LATEST = len(SCRIPTS)
-assert SCRIPTS[-1] == "019_subscription_artwork.sql"
-
-
-async def test_v10_accounts_choose_first_verified_account_within_each_provider(tmp_path, monkeypatch):
-    from services.media_workflows import migrations
-
-    path = tmp_path / "accounts.db"
-    with monkeypatch.context() as old:
-        old.setattr(migrations, "SCRIPTS", migrations.SCRIPTS[:10])
-        await migrations.apply_migrations(path)
-        with closing(sqlite3.connect(path)) as conn:
-            for n, (provider, enabled) in enumerate([("cloud189", False), ("cloud189", True), ("cloud189", True), ("uc", True)]):
-                source = str(n)
-                conn.execute("INSERT INTO mw_bindings VALUES(?,?,?,?,1,?,1,?)", (source, provider, source, source, "verified" if enabled else "retired", n))
-                conn.execute("INSERT INTO mw_secrets VALUES(?,'cloud_credential','{}','fixture',?,1,NULL)", (source, source))
-                conn.execute("INSERT INTO mw_cloud_accounts VALUES(?,?,?,'0',?,1,?,?)", (source, source, source, enabled, n, n))
-            conn.commit()
-    assert (await migrations.apply_migrations(path)).applied == tuple(range(11, LATEST + 1))
-    with closing(sqlite3.connect(path)) as conn:
-        assert conn.execute("SELECT * FROM mw_cloud_defaults ORDER BY provider_id").fetchall() == [("cloud189", "1"), ("uc", "3")]
-        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-
-
-async def test_v4_schedules_and_occurrences_survive_command_task_migration(tmp_path, monkeypatch):
-    from services.media_workflows import migrations
-    from services.media_workflows.db import Db
-    from services.media_workflows.stores.jobs import JobStore
-    from services.media_workflows.stores.schedules import ScheduleStore
-    from tests.unit.media_workflows.test_jobs import command
-
-    path = tmp_path / "runtime.db"
-    with monkeypatch.context() as old:
-        old.setattr(migrations, "SCRIPTS", migrations.SCRIPTS[:4])
-        assert (await migrations.apply_migrations(path)).current_version == 4
-        db = await Db.open(path)
-        try:
-            async with db.transaction() as tx:
-                sid = await ScheduleStore(db).upsert_in(tx, "strm_profile", "existing", "* * * * *", "UTC", True, now_ms=0)
-                job = await JobStore(db).create_in(tx, command("previous"))
-                await ScheduleStore(db).advance_in(tx, sid, 120_000, due_at_ms=60_000, count=1, job_id=job.job_id)
-        finally:
-            await db.close()
-    assert (await migrations.apply_migrations(path)).applied == tuple(range(5, LATEST + 1))
-    db = await Db.open(path)
-    try:
-        assert tuple(await db.fetchone("SELECT schedule_id,subject_type,next_run_at_ms FROM mw_schedules")) == (sid, "strm_profile", 120_000)
-        assert tuple(await db.fetchone("SELECT schedule_id,due_at_ms,job_id FROM mw_schedule_occurrences")) == (sid, 60_000, job.job_id)
-        assert await db.fetchall("PRAGMA foreign_key_check") == []
-    finally:
-        await db.close()
-
-
-async def test_v12_upgrade_preserves_completed_run_artifact_observation_and_rename_history(tmp_path, monkeypatch):
-    from integrations.media_workflows.secret_vault import MediaSecretVault
-    from services.media_workflows import migrations
-    from services.media_workflows.db import Db
-    from services.media_workflows.stores.jobs import JobStore
-    from services.media_workflows.stores.schedules import ScheduleStore
-    from services.media_workflows.stores.secrets import SecretsStore
-    from tests.unit.media_workflows.test_playback_grants import seed_library
-    from tests.unit.media_workflows.test_strm_writer import setup_writer
-
-    path = tmp_path / "v12.db"
-    with monkeypatch.context() as old:
-        old.setattr(migrations, "SCRIPTS", migrations.SCRIPTS[:12])
-        assert (await migrations.apply_migrations(path)).current_version == 12
-        vault = MediaSecretVault.initialize(path)
-        db = await Db.open(path)
-        try:
-            await seed_library(db)
-            secrets = SecretsStore(db, vault)
-            _, writer, claim, profile = await setup_writer((db, secrets, path), tmp_path)
-            artifact = await writer.write(claim, profile, "file", "Film.strm", b"v12-artifact")
-            async with db.transaction() as tx:
-                schedules = ScheduleStore(db)
-                sid = await schedules.upsert_in(tx, "strm_profile", profile["profile_id"], "* * * * *", "UTC", True, now_ms=0)
-                await schedules.advance_in(tx, sid, 120_000, due_at_ms=60_000, count=1, job_id=claim.job_id)
-                # Version 12 stored a native Emby key; migration 018 drops it but keeps the server settings.
-                await tx.execute("INSERT INTO mw_secrets VALUES('v12-key','emby_api_key','{}','key','v12-server',1,NULL)")
-                await tx.execute(
-                    """INSERT INTO mw_emby_servers(server_id,name,url,secret_ref,enabled,is_default,policy_json)
-                       VALUES('v12-server','Media Library','http://fixture','v12-key',1,1,'{}')"""
-                )
-                await tx.execute("INSERT INTO mw_emby_items VALUES('v12-server','one',?,?)", (artifact["artifact_id"], artifact["revision"]))
-                await tx.execute(
-                    """INSERT INTO mw_rename_history(owner_key,original,renamed,timestamp,media_type,title,season,episode)
-                       VALUES('library:default','original.mkv','Film.mkv',1,'movie','Film',NULL,NULL)"""
-                )
-            await writer.jobs.finish(claim, "succeeded", {"written": 1})
-        finally:
-            await db.close()
-
-    assert (await migrations.apply_migrations(path)).applied == tuple(range(13, LATEST + 1))
-    assert (await migrations.apply_migrations(path)).applied == ()
-    assert (await migrations.check_schema(path)).current_version == LATEST
-    db = await Db.open(path)
-    try:
-        schedule = await db.fetchone("SELECT schedule_id,subject_type,subject_id,next_run_at_ms FROM mw_schedules")
-        assert tuple(schedule) == (sid, "strm_profile", profile["profile_id"], 120_000)
-        occurrence = await db.fetchone("SELECT schedule_id,due_at_ms,job_id FROM mw_schedule_occurrences")
-        assert tuple(occurrence) == (sid, 60_000, claim.job_id)
-        job = await JobStore(db).get(claim.job_id)
-        assert job["state"] == "succeeded" and job["result"] == {"written": 1}
-        report = await db.fetchone("SELECT artifact_id,artifact_revision,observation_revision,removed_at_ms FROM mw_emby_items")
-        assert tuple(report) == (artifact["artifact_id"], artifact["revision"], 1, None)
-        server = await db.fetchone("SELECT server_id,name,enabled,retired FROM mw_emby_servers")
-        assert tuple(server) == ("v12-server", "Media Library", 1, 0)
-        assert not await db.fetchone("SELECT 1 FROM mw_secrets WHERE purpose='emby_api_key'")
-        assert tuple(await db.fetchone("SELECT original,renamed,media_type,title FROM mw_rename_history")) == ("original.mkv", "Film.mkv", "movie", "Film")
-        assert (tmp_path / "Film.strm").read_bytes() == b"v12-artifact"
-        assert await db.fetchall("PRAGMA foreign_key_check") == []
-    finally:
-        await db.close()
+assert SCRIPTS[0] == "001_baseline.sql"
 
 
 async def test_repeatable_migrations_seed_once_and_enforce_schema(tmp_path):
@@ -140,7 +28,7 @@ async def test_repeatable_migrations_seed_once_and_enforce_schema(tmp_path):
         assert identity and rev == 1
         assert json.loads(raw.execute("SELECT payload_json FROM mw_config_versions").fetchone()[0]) == MediaConfig().model_dump(mode="json")
         tables = {row[0] for row in raw.execute("SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'mw_*'")}
-        assert len(tables) == 53
+        assert len(tables) == 52 and "mw_legacy_links" not in tables
         assert {"mw_life_monitor_config", "mw_life_monitor_cursors", "mw_life_monitor_pending", "mw_life_monitor_dispatches"} <= tables
         assert raw.execute("SELECT count(*) FROM mw_bindings").fetchone()[0] == 0
     assert (await apply_migrations(path)).applied == ()
@@ -189,9 +77,9 @@ async def test_missing_schema_checks_are_read_only(tmp_path):
 @pytest.mark.parametrize(
     "tamper",
     [
-        "UPDATE mw_schema_versions SET checksum='changed' WHERE version=2",
+        "UPDATE mw_schema_versions SET checksum='changed' WHERE version=1",
         "INSERT INTO mw_schema_versions VALUES (999,'future',0)",
-        "DELETE FROM mw_schema_versions WHERE version=3",
+        "DELETE FROM mw_schema_versions WHERE version=1",
         "UPDATE mw_runtime_control SET active_config_revision=99",
         "DROP TABLE mw_artifacts",
         "ALTER TABLE mw_jobs RENAME COLUMN input_json TO params_json",
@@ -217,21 +105,38 @@ async def test_schema_drift_rejected_without_repair(tmp_path, tamper):
 async def test_interrupted_version_rolls_back_and_can_resume(tmp_path, monkeypatch):
     from services.media_workflows import migrations
 
-    scripts = tmp_path / "sql"
-    shutil.copytree(migrations.SQL_DIR, scripts)
-    monkeypatch.setattr(migrations, "SQL_DIR", scripts)
-    third = scripts / "003_analysis_organization.sql"
-    original = third.read_bytes()
-    third.write_bytes(original + b"\nSELECT missing_column FROM missing_table;\n")
     path = tmp_path / "runtime.db"
+    await migrations.apply_migrations(path)
+    name = add_test_migration(monkeypatch, tmp_path, "CREATE TABLE mw_test_upgrade (value INTEGER);\nSELECT missing_column FROM missing_table;\n")
     with pytest.raises(sqlite3.DatabaseError):
         await migrations.apply_migrations(path)
     with closing(sqlite3.connect(path)) as raw:
-        assert raw.execute("SELECT version FROM mw_schema_versions ORDER BY version").fetchall() == [(1,), (2,)]
-        assert not raw.execute("SELECT name FROM sqlite_master WHERE name='mw_analyses'").fetchall()
-    third.write_bytes(original)
-    assert (await migrations.apply_migrations(path)).applied == tuple(range(3, LATEST + 1))
-    assert (await migrations.check_schema(path)).current_version == LATEST
+        assert raw.execute("SELECT version FROM mw_schema_versions ORDER BY version").fetchall() == [(v,) for v in range(1, LATEST + 1)]
+        assert not raw.execute("SELECT name FROM sqlite_master WHERE name='mw_test_upgrade'").fetchall()
+    (migrations.SQL_DIR / name).write_text("CREATE TABLE mw_test_upgrade (value INTEGER);\n", encoding="utf-8")
+    assert (await migrations.apply_migrations(path)).applied == (LATEST + 1,)
+    assert (await migrations.check_schema(path)).current_version == LATEST + 1
+
+
+async def test_migration_that_breaks_a_foreign_key_is_rolled_back_whole(tmp_path, monkeypatch):
+    from domain.media_workflows.errors import MediaWorkflowError
+    from services.media_workflows import migrations
+
+    path = tmp_path / "rollback.db"
+    await migrations.apply_migrations(path)
+    add_test_migration(
+        monkeypatch,
+        tmp_path,
+        "CREATE TABLE mw_test_upgrade (value INTEGER);\n"
+        "INSERT INTO mw_cloud_accounts(binding_id,name,credential_source,created_at_ms,updated_at_ms) VALUES('missing','bad','netdisk:quark',0,0);\n",
+    )
+    with pytest.raises(MediaWorkflowError) as error:
+        await migrations.apply_migrations(path)
+    assert error.value.code == "MEDIA_SCHEMA_MISMATCH"
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT MAX(version) FROM mw_schema_versions").fetchone() == (LATEST,)
+        assert not connection.execute("SELECT 1 FROM sqlite_schema WHERE name='mw_test_upgrade'").fetchall()
+        assert not connection.execute("SELECT 1 FROM mw_cloud_accounts").fetchall()
 
 
 async def test_explicit_cli_backup_includes_wal_and_preserves_existing_output(tmp_path):
@@ -379,26 +284,21 @@ async def test_backup_retains_a_committed_snapshot_during_wal_append(tmp_path, m
         assert snapshot.execute("SELECT queue_paused FROM mw_runtime_control").fetchone() == (1,)
 
 
-async def test_v19_existing_subscriptions_start_without_artwork_and_reject_foreign_values(tmp_path, monkeypatch):
+async def test_subscription_artwork_columns_reject_foreign_values(tmp_path):
     from services.media_workflows import migrations
 
     path = tmp_path / "artwork.db"
-    with monkeypatch.context() as old:
-        old.setattr(migrations, "SCRIPTS", migrations.SCRIPTS[:18])
-        await migrations.apply_migrations(path)
-        with closing(sqlite3.connect(path)) as conn:
-            conn.execute(
-                "INSERT INTO mw_bindings(binding_id,provider_id,principal_digest,credential_ref,state,created_at_ms) "
-                "VALUES ('binding','pan115','principal','env','verified',0)"
-            )
-            conn.execute(
-                """INSERT INTO mw_subscriptions(subscription_id,owner_key,created_by,created_origin,media_type,tmdb_id,title,
-                       binding_id,target_root_id,selection_json,policy_json,lifecycle,completion,created_at_ms,updated_at_ms)
-                   VALUES ('sub','library:default','admin:test','admin_api','tv',99,'Show','binding','root','{}','{}','active','unknown',0,0)"""
-            )
-            conn.commit()
-    assert (await migrations.apply_migrations(path)).applied == (19,)
+    await migrations.apply_migrations(path)
     with closing(sqlite3.connect(path)) as conn:
+        conn.execute(
+            "INSERT INTO mw_bindings(binding_id,provider_id,principal_digest,credential_ref,state,created_at_ms) "
+            "VALUES ('binding','pan115','principal','env','verified',0)"
+        )
+        conn.execute(
+            """INSERT INTO mw_subscriptions(subscription_id,owner_key,created_by,created_origin,media_type,tmdb_id,title,
+                   binding_id,target_root_id,selection_json,policy_json,lifecycle,completion,created_at_ms,updated_at_ms)
+               VALUES ('sub','library:default','admin:test','admin_api','tv',99,'Show','binding','root','{}','{}','active','unknown',0,0)"""
+        )
         assert conn.execute("SELECT poster_path,backdrop_path,year FROM mw_subscriptions").fetchall() == [(None, None, None)]
         conn.execute("UPDATE mw_subscriptions SET poster_path='/poster.jpg',backdrop_path='/backdrop.jpg',year=2024")
         for column, value in (("poster_path", "https://image.example/poster.jpg"), ("backdrop_path", "backdrop.jpg"), ("year", 99999)):

@@ -31,6 +31,12 @@ async def setup_writer(strm_db, root, dedupe="one"):
     return store, ArtifactWriter(db, jobs, (root,)), claim, profile
 
 
+async def managed(writer, claim, profile, path, content=b"legacy"):
+    """Write a STRM the writer owns; later writes with other content replace it in place."""
+    await writer.write(claim, profile, "file", path.name, content)
+    return path
+
+
 async def new_claim(jobs, profile_id, dedupe):
     context = CommandContext("admin:test", "admin_api", dedupe, "t", "native:test")
     await jobs.create(JobCommand("strm.generate", profile_id, dedupe, {}, 1, "library:default", context))
@@ -164,35 +170,16 @@ async def test_unknown_owned_temp_collision_is_preserved_and_receipt_is_closed(s
     assert not await writer.jobs.has_unresolved(claim)
 
 
-async def test_explicit_adoption_requires_exact_legacy_digest(strm_db, tmp_path):
-    from hashlib import sha256
-
-    _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    original = tmp_path / "Film.strm"
-    original.write_bytes(b"legacy-url")
-    with pytest.raises(MediaWorkflowError) as error:
-        await writer.write(claim, profile, "file", original.name, b"native", adopt_digest=sha256(b"other").hexdigest())
-    assert error.value.code == "PATH_CONFLICT"
-    assert original.read_bytes() == b"legacy-url"
-    result = await writer.write(claim, profile, "file", original.name, b"native", adopt_digest=sha256(b"legacy-url").hexdigest())
-    assert result["changed"] and original.read_bytes() == b"native"
-    receipt = await writer.db.fetchone("SELECT kind,state FROM mw_operation_receipts")
-    assert tuple(receipt) == ("adopt_strm", "confirmed")
-
-
 async def test_in_place_replacements_retain_target_owner_group_and_access(strm_db, tmp_path):
-    from hashlib import sha256
-
     _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    original = tmp_path / "Film.strm"
-    original.write_bytes(b"legacy")
+    original = await managed(writer, claim, profile, tmp_path / "Film.strm")
     original.chmod(0o640)
     other_group = next((group for group in os.getgroups() if group != original.stat().st_gid), None)
     if other_group is not None:
         os.chown(original, -1, other_group)
     previous = original.stat()
-    for value, digest in [(b"native", sha256(b"legacy").hexdigest()), (b"repaired", None), (b"legacy", None)]:
-        result = await writer.write(claim, profile, "file", original.name, value, adopt_digest=digest)
+    for value in (b"native", b"repaired", b"legacy"):
+        result = await writer.write(claim, profile, "file", original.name, value)
         current = original.stat()
         assert result["changed"] and original.read_bytes() == value
         assert (stat.S_IMODE(current.st_mode), current.st_uid, current.st_gid) == (0o640, previous.st_uid, previous.st_gid)
@@ -201,11 +188,8 @@ async def test_in_place_replacements_retain_target_owner_group_and_access(strm_d
 
 
 async def test_unpreservable_access_stops_before_replacing_target(strm_db, tmp_path, monkeypatch):
-    from hashlib import sha256
-
     _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    original = tmp_path / "Film.strm"
-    original.write_bytes(b"legacy")
+    original = await managed(writer, claim, profile, tmp_path / "Film.strm")
     original.chmod(0o640)
     before = original.stat()
 
@@ -214,7 +198,7 @@ async def test_unpreservable_access_stops_before_replacing_target(strm_db, tmp_p
 
     monkeypatch.setattr(os, "fchmod", deny_access_change)
     with pytest.raises(MediaWorkflowError) as error:
-        await writer.write(claim, profile, "file", original.name, b"native", adopt_digest=sha256(b"legacy").hexdigest())
+        await writer.write(claim, profile, "file", original.name, b"native")
     assert error.value.code == "PATH_CONFLICT"
     assert original.read_bytes() == b"legacy" and original.stat().st_ino == before.st_ino
     assert not await writer.jobs.has_unresolved(claim)
@@ -222,22 +206,18 @@ async def test_unpreservable_access_stops_before_replacing_target(strm_db, tmp_p
 
 
 async def test_replacement_stage_is_private_and_survives_restart(strm_db, tmp_path, monkeypatch):
-    from hashlib import sha256
-
     from services.media_workflows.strm.writer import ArtifactWriter
 
     _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    original = tmp_path / "Film.strm"
-    original.write_bytes(b"legacy")
+    original = await managed(writer, claim, profile, tmp_path / "Film.strm")
     original.chmod(0o644)
 
     async def stop_before_install(*args):
         raise RuntimeError("interrupted before install")
 
     monkeypatch.setattr(writer, "_install", stop_before_install)
-    digest = sha256(b"legacy").hexdigest()
     with pytest.raises(RuntimeError, match="interrupted before install"):
-        await writer.write(claim, profile, "file", original.name, b"native", adopt_digest=digest)
+        await writer.write(claim, profile, "file", original.name, b"native")
     staged = next(path for path in tmp_path.rglob(".strm-*.tmp") if path.is_file())
     assert staged.parent != tmp_path and stat.S_IMODE(staged.parent.stat().st_mode) == 0o700
     assert stat.S_IMODE(staged.stat().st_mode) == 0o600 and original.read_bytes() == b"legacy"
@@ -245,7 +225,7 @@ async def test_replacement_stage_is_private_and_survives_restart(strm_db, tmp_pa
     reopened = await Db.open(strm_db[2])
     try:
         restarted = ArtifactWriter(reopened, JobStore(reopened), (tmp_path,))
-        await restarted.write(claim, profile, "file", original.name, b"native", adopt_digest=digest)
+        await restarted.write(claim, profile, "file", original.name, b"native")
     finally:
         await reopened.close()
     assert original.read_bytes() == b"native" and stat.S_IMODE(original.stat().st_mode) == 0o640
@@ -254,24 +234,18 @@ async def test_replacement_stage_is_private_and_survives_restart(strm_db, tmp_pa
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Darwin extended access lists")
 async def test_unrepresentable_darwin_acl_preserves_original(strm_db, tmp_path):
-    from hashlib import sha256
-
     _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    original = tmp_path / "Film.strm"
-    original.write_bytes(b"legacy")
+    original = await managed(writer, claim, profile, tmp_path / "Film.strm")
     subprocess.run(["/bin/chmod", "+a", "everyone allow readattr", original], check=True)
     with pytest.raises(MediaWorkflowError) as error:
-        await writer.write(claim, profile, "file", original.name, b"native", adopt_digest=sha256(b"legacy").hexdigest())
+        await writer.write(claim, profile, "file", original.name, b"native")
     assert error.value.code == "PATH_CONFLICT" and original.read_bytes() == b"legacy"
     assert not list(tmp_path.glob(".strm-*"))
 
 
 async def test_replaced_private_staging_directory_is_left_to_its_owner(strm_db, tmp_path, monkeypatch):
-    from hashlib import sha256
-
     _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    original = tmp_path / "Film.strm"
-    original.write_bytes(b"legacy")
+    original = await managed(writer, claim, profile, tmp_path / "Film.strm")
     install = writer._install
     replacement = None
 
@@ -285,7 +259,7 @@ async def test_replaced_private_staging_directory_is_left_to_its_owner(strm_db, 
 
     monkeypatch.setattr(writer, "_install", switch_directory)
     with pytest.raises(MediaWorkflowError) as error:
-        await writer.write(claim, profile, "file", original.name, b"changed", adopt_digest=sha256(b"legacy").hexdigest())
+        await writer.write(claim, profile, "file", original.name, b"changed")
     assert error.value.code == "PATH_CONFLICT" and original.read_bytes() == b"legacy"
     assert (replacement / "user-file").read_bytes() == b"keep"
     assert not await writer.jobs.has_unresolved(claim)
@@ -293,12 +267,9 @@ async def test_replaced_private_staging_directory_is_left_to_its_owner(strm_db, 
 
 async def test_historical_sibling_stage_is_recovered_with_current_permissions(strm_db, tmp_path, monkeypatch):
     import json
-    from hashlib import sha256
 
     _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    target = tmp_path / "Film.strm"
-    target.write_bytes(b"legacy")
-    digest = sha256(b"legacy").hexdigest()
+    target = await managed(writer, claim, profile, tmp_path / "Film.strm")
     install = writer._install
 
     async def stop(*args):
@@ -306,8 +277,8 @@ async def test_historical_sibling_stage_is_recovered_with_current_permissions(st
 
     monkeypatch.setattr(writer, "_install", stop)
     with pytest.raises(RuntimeError):
-        await writer.write(claim, profile, "file", target.name, b"native", adopt_digest=digest)
-    row = await writer.db.fetchone("SELECT operation_key,receipt_json FROM mw_operation_receipts")
+        await writer.write(claim, profile, "file", target.name, b"native")
+    row = await writer.db.fetchone("SELECT operation_key,receipt_json FROM mw_operation_receipts WHERE state<>'confirmed'")
     phase = json.loads(row["receipt_json"])
     staged = next(path for path in tmp_path.rglob(".strm-*.tmp") if path.is_file())
     area = staged.parent
@@ -318,7 +289,7 @@ async def test_historical_sibling_stage_is_recovered_with_current_permissions(st
     )
     target.chmod(0o644)
     monkeypatch.setattr(writer, "_install", install)
-    await writer.write(claim, profile, "file", target.name, b"native", adopt_digest=digest)
+    await writer.write(claim, profile, "file", target.name, b"native")
     assert target.read_bytes() == b"native" and stat.S_IMODE(target.stat().st_mode) == 0o644
     assert not list(tmp_path.glob(".strm-*"))
 
@@ -327,7 +298,6 @@ async def test_historical_sibling_stage_is_recovered_with_current_permissions(st
 @pytest.mark.parametrize("named_reader", [None, 34567])
 async def test_posix_acl_keeps_only_the_existing_readers(strm_db, tmp_path, named_reader):
     import struct
-    from hashlib import sha256
 
     def acl(reader):
         # Linux posix_acl_xattr ABI, including one named user and its effective mask.
@@ -336,65 +306,14 @@ async def test_posix_acl_keeps_only_the_existing_readers(strm_db, tmp_path, name
         return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
 
     _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    original = tmp_path / "Film.strm"
-    original.write_bytes(b"legacy")
+    original = await managed(writer, claim, profile, tmp_path / "Film.strm")
     original.chmod(0o640)
     os.setxattr(tmp_path, "system.posix_acl_default", acl(34568))
     if named_reader is not None:
         os.setxattr(original, "system.posix_acl_access", acl(named_reader))
-    await writer.write(claim, profile, "file", original.name, b"native", adopt_digest=sha256(b"legacy").hexdigest())
+    await writer.write(claim, profile, "file", original.name, b"native")
     assert original.read_bytes() == b"native" and stat.S_IMODE(original.stat().st_mode) == 0o640
     if named_reader is None:
         assert "system.posix_acl_access" not in os.listxattr(original)
     else:
         assert os.getxattr(original, "system.posix_acl_access") == acl(named_reader)
-
-
-async def test_adoption_rejects_same_bytes_on_a_replaced_preview_inode(strm_db, tmp_path):
-    from hashlib import sha256
-
-    _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    target = tmp_path / "Film.strm"
-    target.write_bytes(b"legacy")
-    preview = writer.inspect(tmp_path, target.name)
-    target.rename(tmp_path / "parked")
-    target.write_bytes(b"legacy")
-    assert writer.inspect(tmp_path, target.name).identity != preview.identity
-    with pytest.raises(MediaWorkflowError) as error:
-        await writer.write(claim, profile, "file", target.name, b"native", adopt_digest=sha256(b"legacy").hexdigest(), adopt_identity=preview.identity)
-    assert error.value.code == "PATH_CONFLICT" and target.read_bytes() == b"legacy"
-    assert (await writer.db.fetchone("SELECT count(*) FROM mw_operation_receipts"))[0] == 0
-
-
-async def test_resumed_adoption_checks_reserved_inode_and_can_replay_confirmed_result(strm_db, tmp_path, monkeypatch):
-    from hashlib import sha256
-
-    _, writer, claim, profile = await setup_writer(strm_db, tmp_path)
-    target = tmp_path / "Film.strm"
-    target.write_bytes(b"legacy")
-    other = tmp_path / "Other.strm"
-    other.write_bytes(b"legacy")
-    preview = writer.inspect(tmp_path, target.name)
-    digest = sha256(b"legacy").hexdigest()
-    install = writer._install
-
-    async def stop(*args):
-        raise RuntimeError("stopped after reservation")
-
-    async def adopt(identity):
-        return await writer.write(claim, profile, "file", target.name, b"native", operation_key="adopt-one", adopt_digest=digest, adopt_identity=identity)
-
-    monkeypatch.setattr(writer, "_install", stop)
-    with pytest.raises(RuntimeError):
-        await adopt(preview.identity)
-    monkeypatch.setattr(writer, "_install", install)
-    with pytest.raises(MediaWorkflowError) as error:
-        await adopt(writer.inspect(tmp_path, other.name).identity)
-    assert error.value.code == "PATH_CONFLICT" and target.read_bytes() == b"legacy"
-    completed = await adopt(preview.identity)
-    assert target.read_bytes() == b"native" and writer.inspect(tmp_path, target.name).identity != preview.identity
-    assert await adopt(preview.identity) == completed
-    monkeypatch.setattr(writer, "_install", stop)
-    with pytest.raises(RuntimeError):
-        await writer.write(claim, profile, "file", target.name, b"later", operation_key="later-operation")
-    assert await adopt(preview.identity) == completed and target.read_bytes() == b"native"

@@ -490,64 +490,6 @@ def _job_examples(envelope: dict, completed_strm_job: dict) -> list[dict]:
     ]
 
 
-def _import_examples(envelope: dict) -> list[dict]:
-    return [
-        {
-            "name": "legacy-import-field-report",
-            "path": "/api/media/imports/{import_id}",
-            "method": "get",
-            "status": 200,
-            "content_type": "application/json",
-            "request": {"path_parameters": {"import_id": "example-import"}},
-            "response": envelope
-            | {
-                "data": {
-                    "import_id": "example-import",
-                    "source_instance_id": "example-library",
-                    "revision": 3,
-                    "state": "succeeded",
-                    "config_revision": 1,
-                    "digest": "a" * 64,
-                    "expires_at": "2026-11-29T08:00:00Z",
-                    "can_import": 1,
-                    "conflicts": [],
-                    "warnings": [{"external_id": "old-film", "code": "MANUAL_SOURCE_REBIND_REQUIRED", "count": 1}],
-                    "mappings": [],
-                    "definitions": [
-                        {
-                            "kind": "subscription",
-                            "external_id": "old-film",
-                            "manual_source_count": 0,
-                            "schedule_report": None,
-                            "validation_budget": {},
-                            "field_report": {
-                                "id": {"status": "converted", "target": "external_id", "value": "old-film"},
-                                "media_type": {"status": "converted", "target": "media_type", "value": "movie"},
-                                "tmdb_id": {"status": "converted", "target": "tmdb_id", "value": 42},
-                                "title": {"status": "converted", "target": "title", "value": "Example Film"},
-                                "cloud_account_id": {"status": "converted", "target": "target.binding_id", "value": "example-binding"},
-                                "root_id": {"status": "converted", "target": "target.root_id", "value": "100"},
-                                "min_file_size_gb": {"status": "converted", "target": "policy.file_filter.min_bytes", "value": 107374183},
-                                "manual_sources": {
-                                    "status": "requires_review",
-                                    "target": "manual_sources",
-                                    "counts": {"total": 1, "unchecked": 0, "requires_rebind": 1},
-                                },
-                                "enable_rapid": {
-                                    "status": "not_applicable",
-                                    "target": "policy.enable_rapid",
-                                    "value": False,
-                                    "code": "RAPID_REQUIRES_NATIVE_OPT_IN",
-                                },
-                            },
-                        }
-                    ],
-                },
-            },
-        },
-    ]
-
-
 def _stream_and_playback_examples(timestamp: str, trace: dict) -> list[dict]:
     frame = {
         **trace,
@@ -628,7 +570,6 @@ def default_examples() -> list[dict]:
         *_telegram_command_examples(envelope),
         *_capability_and_default_examples(envelope),
         *_job_examples(envelope, completed_strm_job),
-        *_import_examples(envelope),
         *_stream_and_playback_examples(timestamp, trace),
     ]
 
