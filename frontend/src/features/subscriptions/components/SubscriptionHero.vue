@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // features/subscriptions/components/SubscriptionHero.vue —— 订阅详情的顶部（设计 6.2）
-// 背景和海报先用按 TMDB ID 取色的底板（B9 之前没有图）；名称、原名、类型、TMDB 链接、来源、状态、
-// 最新一轮的任务状态；进度；下次和上次运行、存到哪、搜索来源（用到的和排除的、原因）、提醒。
-// 动作按钮由页面放进 actions 插槽。
-import { computed } from 'vue'
+// 背景和海报用 backdrop_url / poster_url（#351），没有或加载失败时用按 TMDB ID 取色的底板；名称、原名、
+// 年份、类型、TMDB 链接、来源、状态、最新一轮的任务状态；进度；下次和上次运行、存到哪、搜索来源
+// （用到的和排除的、原因）、提醒。动作按钮由页面放进 actions 插槽。
+import { computed, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import type { SubscriptionView } from '@/types/media'
 import {
+  artworkUrl,
   lastRunText,
   liveRun,
   nextRunText,
@@ -32,6 +33,16 @@ const progress = computed(() => progressView(props.sub))
 const live = computed(() => liveRun(props.sub))
 const initial = computed(() => Array.from(title.value.trim())[0] ?? '?')
 const hue = computed(() => String(posterHue(props.sub.tmdb_id)))
+const failed = ref({ poster: false, backdrop: false })
+watch(
+  () => [props.sub.poster_url, props.sub.backdrop_url],
+  () => {
+    failed.value = { poster: false, backdrop: false }
+  },
+)
+const poster = computed(() => (failed.value.poster ? null : artworkUrl(props.sub.poster_url)))
+const backdrop = computed(() => (failed.value.backdrop ? null : artworkUrl(props.sub.backdrop_url)))
+const year = computed(() => (typeof props.sub.year === 'number' ? props.sub.year : null))
 const tmdbUrl = computed(
   () => `https://www.themoviedb.org/${props.sub.media_type}/${props.sub.tmdb_id}`,
 )
@@ -58,10 +69,31 @@ const warnings = computed(() =>
 
 <template>
   <header class="sh" :style="{ '--sh-hue': hue }">
-    <div class="sh-backdrop" aria-hidden="true" />
+    <div class="sh-backdrop" :class="{ 'has-image': backdrop }" aria-hidden="true">
+      <img
+        v-if="backdrop"
+        class="sh-backdrop-img"
+        data-test="backdrop"
+        :src="backdrop"
+        alt=""
+        decoding="async"
+        referrerpolicy="no-referrer"
+        @error="failed = { ...failed, backdrop: true }"
+      />
+    </div>
     <div class="sh-main">
-      <div class="sh-plate" aria-hidden="true">
+      <div class="sh-plate" :class="{ 'has-image': poster }" aria-hidden="true">
         <span>{{ initial }}</span>
+        <img
+          v-if="poster"
+          class="sh-poster-img"
+          data-test="poster"
+          :src="poster"
+          alt=""
+          decoding="async"
+          referrerpolicy="no-referrer"
+          @error="failed = { ...failed, poster: true }"
+        />
         <Icon class="sh-type" :name="isTv ? 'tv' : 'film'" :size="16" />
       </div>
       <div class="sh-info">
@@ -70,6 +102,7 @@ const warnings = computed(() =>
             status.label
           }}</span>
           <span class="sh-chip" data-test="origin">{{ originBadge(sub.created_origin) }}</span>
+          <span v-if="year" class="sh-chip m-num" data-test="year">{{ year }}</span>
           <span class="sh-chip">{{ isTv ? '剧集' : '电影' }}</span>
           <a
             class="sh-chip sh-link"
@@ -171,6 +204,21 @@ const warnings = computed(() =>
     radial-gradient(90% 120% at 0% 0%, hsl(var(--sh-hue) 80% 70% / 0.35), transparent 60%),
     linear-gradient(160deg, hsl(var(--sh-hue) 40% 96%), hsl(calc(var(--sh-hue) + 40) 35% 90%));
 }
+/* 背景图压暗、往左淡出，文字和按钮照样看得清；取色底板留在下面当底 */
+.sh-backdrop-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 25%;
+  opacity: 0.38;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 45%);
+  mask-image: linear-gradient(90deg, transparent, #000 45%);
+}
+:root[data-theme='light'] .sh-backdrop-img {
+  opacity: 0.22;
+}
 .sh-main {
   display: grid;
   grid-template-columns: 112px minmax(0, 1fr) auto;
@@ -193,10 +241,22 @@ const warnings = computed(() =>
     inset 0 0 0 1px rgba(255, 255, 255, 0.1),
     0 18px 40px -20px hsl(var(--sh-hue) 70% 30%);
 }
+.sh-plate.has-image > span {
+  visibility: hidden;
+}
+.sh-poster-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
 .sh-type {
   position: absolute;
   right: 8px;
   bottom: 8px;
+  z-index: 1;
   color: rgba(255, 255, 255, 0.6);
 }
 .sh-info {

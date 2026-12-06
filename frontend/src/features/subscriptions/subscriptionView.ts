@@ -133,9 +133,19 @@ export function lastRunText(
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
-/** 订阅还没有海报（B9）时的底色：按 TMDB ID 取色相（黄金角），同一部每次一样 */
+/** 没有海报（或海报加载失败）时的底色：按 TMDB ID 取色相（黄金角），同一部每次一样 */
 export function posterHue(tmdbId: number): number {
   return Math.round(Math.abs(tmdbId) * 137.508) % 360
+}
+
+/**
+ * 后端给的海报、背景图地址（#351）：本机海报缓存 `/poster_cache/…` 或 TMDB 原图。
+ * 只认站内路径（不认 `//` 开头的跨站写法）和 http(s)，其余当没有。
+ */
+export function artworkUrl(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null
+  if (value.startsWith('/') && !value.startsWith('//')) return value
+  return /^https?:\/\//i.test(value) ? value : null
 }
 
 export interface BatchFailure {

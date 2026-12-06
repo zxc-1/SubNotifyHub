@@ -24,7 +24,7 @@ import type {
   SubscriptionDefaultsView,
 } from '@/types/media'
 import { useSubscriptionsApi, type DiscoverCollection, type MediaType } from '../api'
-import { tmdbImage, workTitle, workYear, type Work } from '../catalogView'
+import { workPoster, workTitle, workYear, type Work } from '../catalogView'
 import { ALL_SEASONS, MOVIE_SELECTION, type Selection } from '../selection'
 import { useSubscriptionsStore } from '../store'
 import {
@@ -406,7 +406,7 @@ onBeforeUnmount(reset)
             @click="pick(item)"
           >
             <MediaPoster
-              :src="tmdbImage(item.poster_path, 'w185')"
+              :src="workPoster(item) ?? undefined"
               :alt="workTitle(item)"
               :kind="item.media_type"
               referrer-policy="no-referrer"
@@ -440,7 +440,7 @@ onBeforeUnmount(reset)
     <template v-else-if="work">
       <header class="nsd-picked">
         <MediaPoster
-          :src="tmdbImage(work.poster_path, 'w185')"
+          :src="workPoster(work) ?? undefined"
           :alt="workTitle(work)"
           :kind="work.media_type"
           referrer-policy="no-referrer"
