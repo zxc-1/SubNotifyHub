@@ -21,6 +21,7 @@ const auth = useAuthStore()
 const appStore = useAppStore()
 const mediaCaps = useMediaCapabilities()
 const subscriptionsReady = computed(() => mediaCaps.feature('subscriptions').available)
+const strmReady = computed(() => mediaCaps.feature('strm').available)
 const { theme, toggleTheme, skin, toggleSkin } = useTheme()
 const cmd = useCmdPalette()
 const authApi = useAuthApi()
@@ -140,6 +141,36 @@ watch(
 onBeforeUnmount(() => {
   offSubscriptionCommands?.()
   offSubscriptionCommands = null
+})
+// STRM 可用时（和媒体页头的「STRM」一样）：打开 STRM 的四个子页
+let offStrmCommands: (() => void) | null = null
+watch(
+  strmReady,
+  (ready) => {
+    offStrmCommands?.()
+    offStrmCommands = null
+    if (!ready) return
+    const go = (to: string) => () => void router.push(to)
+    const page = (id: string, title: string, icon: string, to: string) => ({
+      id,
+      title,
+      group: '导航',
+      icon,
+      scope: 'global' as const,
+      action: go(to),
+    })
+    offStrmCommands = cmd.registerGlobal([
+      page('go-strm', 'STRM 任务', 'layers', '/admin/strm'),
+      page('go-strm-artifacts', 'STRM 产物', 'list', '/admin/strm/artifacts'),
+      page('go-strm-share', '分享播放', 'film', '/admin/strm/share-playback'),
+      page('go-strm-settings', 'STRM 设置', 'settings', '/admin/strm/settings'),
+    ])
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  offStrmCommands?.()
+  offStrmCommands = null
 })
 
 // 「任务」上的进行中小圆点：原生任务按 /health 的 job_counts，秒传沿用媒体页头的计数（设计第 5 节）。
