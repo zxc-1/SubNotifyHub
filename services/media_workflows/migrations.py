@@ -16,27 +16,8 @@ from integrations.media_workflows.sqlite_readonly import read_snapshot
 from services.media_workflows.config import MediaConfig
 
 SQL_DIR = Path(__file__).with_name("sql")
-SCRIPTS = (
-    "001_core.sql",
-    "002_library_strm.sql",
-    "003_analysis_organization.sql",
-    "004_subscriptions_delivery.sql",
-    "005_telegram_command_tasks.sql",
-    "006_cloud_accounts.sql",
-    "007_automation_tasks.sql",
-    "008_subscription_lifecycle.sql",
-    "009_share_playback.sql",
-    "010_emby_servers.sql",
-    "011_cloud_account_defaults.sql",
-    "012_rename_history.sql",
-    "013_strm_task_groups.sql",
-    "014_emby_item_observations.sql",
-    "015_media_maintenance.sql",
-    "016_emby_proxy_instances.sql",
-    "017_life_monitor.sql",
-    "018_single_source.sql",
-    "019_subscription_artwork.sql",
-)
+# 001 is the baseline the development history 001–019 was folded into; add 002_*.sql for later changes.
+SCRIPTS = ("001_baseline.sql",)
 
 
 def _mismatch(message: str) -> MediaWorkflowError:
@@ -44,7 +25,7 @@ def _mismatch(message: str) -> MediaWorkflowError:
 
 
 def _required() -> MediaWorkflowError:
-    return MediaWorkflowError("MEDIA_SCHEMA_REQUIRED", "请先为独立媒体工作流库执行显式迁移")
+    return MediaWorkflowError("MEDIA_SCHEMA_REQUIRED", "媒体工作流库还没建好或没升级到最新结构")
 
 
 def _scripts() -> list[tuple[str, str]]:
@@ -176,8 +157,7 @@ def _apply(path: Path) -> MigrationReport:
                     conn.execute("INSERT INTO mw_config_versions VALUES (1, ?, 'system', ?)", (MediaConfig().model_dump_json(), now))
                     conn.execute("INSERT INTO mw_runtime_control(singleton,runtime_instance_id,active_config_revision) VALUES(1,?,1)", (uuid4().hex,))
                 version += 1
-                if version >= 4:
-                    _validate_data(conn)
+                _validate_data(conn)
                 conn.execute("INSERT INTO mw_schema_versions VALUES (?,?,?)", (version, checksum, now))
                 conn.commit()
                 applied.append(version)
@@ -189,6 +169,11 @@ def _apply(path: Path) -> MigrationReport:
     return MigrationReport(applied=tuple(applied), current_version=len(scripts))
 
 
+def apply_pending(path: Path) -> MigrationReport:
+    """Blocking form of apply_migrations, for callers that already run in a worker thread."""
+    return _apply(Path(path))
+
+
 async def apply_migrations(path: Path) -> MigrationReport:
     return await asyncio.to_thread(_apply, Path(path))
 
@@ -196,8 +181,7 @@ async def apply_migrations(path: Path) -> MigrationReport:
 def _backup_version(conn: sqlite3.Connection, scripts: list[tuple[str, str]]) -> int:
     # Any version this code knows: the database to back up before an upgrade is, by definition, behind it.
     version = _version(conn, scripts, migrating=False)
-    if version >= 4:
-        _validate_data(conn)
+    _validate_data(conn)
     return version
 
 

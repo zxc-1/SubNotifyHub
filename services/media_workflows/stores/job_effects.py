@@ -70,11 +70,10 @@ async def job_effects_in(tx: SqlTransaction, rows: Sequence[Row]) -> dict[str, d
     receipts = await tx.fetchall(
         """SELECT r.job_id, count(*) FILTER (WHERE r.state IN ('dispatched','unknown')) AS unresolved,
                   count(DISTINCT json_extract(r.receipt_json,'$.artifact_id')) FILTER (
-                      WHERE r.kind IN ('write_strm','relocate_strm','adopt_strm')
+                      WHERE r.kind IN ('write_strm','relocate_strm')
                         AND (r.state='confirmed' OR json_extract(r.receipt_json,'$.mapped')=1)
-                        AND coalesce(json_extract(a.after_json,'$.direction'),'adopt') <> 'rollback'
                   ) AS committed
-           FROM mw_operation_receipts r LEFT JOIN mw_plan_actions a ON r.kind='adopt_strm' AND a.operation_key=r.operation_key
+           FROM mw_operation_receipts r
            WHERE r.job_id IN (SELECT value FROM json_each(?)) GROUP BY r.job_id""",
         ids,
     )

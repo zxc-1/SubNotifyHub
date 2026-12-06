@@ -40,6 +40,24 @@ async def advance_job(runner, jobs, job_id, *, now=None, child_kind=None, states
     pytest.fail(f"Job did not reach the requested boundary: {job}")
 
 
+def add_test_migration(monkeypatch, tmp_path: Path, sql: str = "CREATE TABLE mw_test_upgrade (value INTEGER);\n") -> str:
+    """Register one more migration after the shipped ones, so upgrade paths can be tested on the single baseline.
+
+    Copies the shipped scripts into tmp_path and points the migration module there; returns the new script's name.
+    """
+    from services.media_workflows import migrations
+
+    sql_dir = tmp_path / "migrations-sql"
+    sql_dir.mkdir(exist_ok=True)
+    for name in migrations.SCRIPTS:
+        (sql_dir / name).write_bytes((migrations.SQL_DIR / name).read_bytes())
+    name = f"{len(migrations.SCRIPTS) + 1:03d}_test_upgrade.sql"
+    (sql_dir / name).write_text(sql, encoding="utf-8")
+    monkeypatch.setattr(migrations, "SQL_DIR", sql_dir)
+    monkeypatch.setattr(migrations, "SCRIPTS", (*migrations.SCRIPTS, name))
+    return name
+
+
 def iso_ms(value: str) -> int:
     """Exact epoch milliseconds of an API timestamp such as next_run_at."""
     return (datetime.fromisoformat(value) - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(milliseconds=1)

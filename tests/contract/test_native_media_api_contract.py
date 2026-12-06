@@ -141,21 +141,14 @@ def test_catalog_subscription_sources_and_batches_publish_their_response_fields(
     assert title in details
 
 
-def test_import_preview_publishes_the_per_field_report_and_a_validated_example():
+def test_mediahelp_import_and_strm_takeover_are_not_part_of_the_contract():
+    """The native backend is configured from scratch: no MediaHelp import routes, no plan that takes over old STRM files."""
     from tools.export_media_workflows_contract import build_contract_app, default_examples, export_media_contract
 
     schema, examples = export_media_contract(build_contract_app(), default_examples())
-    response = schema["paths"]["/api/media/imports/{import_id}"]["get"]["responses"]["200"]
-    envelope = _resolve(schema, response["content"]["application/json"]["schema"]["$ref"])
-    data = envelope["properties"]["data"]["anyOf"]
-    assert any("$ref" in option for option in data), "the import preview data must describe its definitions"
-    preview = _resolve(schema, next(option["$ref"] for option in data if "$ref" in option))
-    definition = _resolve(schema, preview["properties"]["definitions"]["items"]["$ref"])
-    assert "field_report" in definition["required"]
-    field = _resolve(schema, definition["properties"]["field_report"]["additionalProperties"]["$ref"])
-    assert set(field["properties"]["status"]["enum"]) == {"converted", "requires_review", "not_applicable"}
-    assert {"status", "target"} <= set(field["required"])
-    assert any(example["name"] == "legacy-import-field-report" for example in examples)
+    assert [path for path in schema["paths"] if path.startswith("/api/media/imports")] == []
+    assert set(schema["components"]["schemas"]["PlanView"]["properties"]["kind"]["enum"]) == {"organize", "strm", "strm_cleanup", "share_receive"}
+    assert [example["name"] for example in examples if "import" in example["name"]] == []
 
 
 def test_job_contract_exposes_typed_postprocess_receipts_and_example():

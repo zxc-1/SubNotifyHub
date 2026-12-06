@@ -1,5 +1,7 @@
 # 原生媒体工作流后端 API 合同与 Claude 交接
 
+> 2026-12-06 起：MediaHelp 存量导入（`/api/media/imports/*`）、旧 STRM 原位接管（`strm_adopt`）和 `cutover-check` 已删除；库和密钥由服务启动时自动准备，001–019 合成了 `001_baseline.sql`。以[独立完整设计](2026-12-06-native-media-standalone-design.md)为准，本文相关章节只作历史记录。
+
 ## 2026-12-04 增补合同（前端接入前修整）
 
 本节覆盖后文和 12-03 增补里写法不同的地方，以导出的合同为准。改动来自 12-04 审计整改和前端设计查出的 P0，逐条有回归测试。[整改计划](../plans/2026-12-04-native-backend-audit-remediation.md) · [P0 合同测试](../../../tests/integration/media_workflows/test_frontend_p0_contract.py) · [路由风格契约](../../../tests/contract/test_native_media_route_style_contract.py)

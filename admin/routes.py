@@ -35,7 +35,6 @@ from .routes_media_config_tools import router as media_config_tools_router
 from .routes_media_deliveries import router as media_deliveries_router
 from .routes_media_directory_actions import router as media_directory_actions_router
 from .routes_media_emby import router as media_emby_router
-from .routes_media_imports import router as media_imports_router
 from .routes_media_jobs import router as media_jobs_router
 from .routes_media_library import router as media_library_router
 from .routes_media_life_monitor import router as media_life_monitor_router
@@ -79,7 +78,6 @@ router.include_router(media_telegram_router, prefix="/api/media")
 router.include_router(media_telegram_commands_router)
 router.include_router(media_jobs_router)
 router.include_router(media_deliveries_router)
-router.include_router(media_imports_router)
 router.include_router(media_search_router)
 router.include_router(media_re0_router)
 router.include_router(media_share_analyses_router)

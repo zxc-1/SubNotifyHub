@@ -929,7 +929,7 @@ class SubscriptionPipeline(SubscriptionFinalize):
             """SELECT count(DISTINCT json_extract(r.receipt_json,'$.artifact_id'))
                FROM mw_operation_receipts r JOIN mw_jobs j USING(job_id)
                WHERE j.kind='strm.generate' AND j.parent_job_id=? AND j.dedupe_key GLOB ?
-                 AND r.state='confirmed' AND r.kind IN ('write_strm','relocate_strm','adopt_strm') AND json_extract(r.receipt_json,'$.changed')=1""",
+                 AND r.state='confirmed' AND r.kind IN ('write_strm','relocate_strm') AND json_extract(r.receipt_json,'$.changed')=1""",
             (execution.claim.job_id, f"subscription-strm:{execution.claim.job_id}:{execution.claim.attempt_no}:*"),
         )
         changed = changed_row[0]

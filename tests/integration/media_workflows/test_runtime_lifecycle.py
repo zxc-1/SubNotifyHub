@@ -22,8 +22,7 @@ def test_boot_config_projection_and_lifecycle_order():
 
 
 @pytest.mark.asyncio
-async def test_missing_vault_and_restart_identity(tmp_path):
-    from integrations.media_workflows.secret_vault import MediaSecretVault
+async def test_migrated_database_without_keyring_gets_one_and_keeps_its_identity_across_restarts(tmp_path):
     from services.media_workflows.migrations import apply_migrations
     from tests.media_workflows_support import build_test_app
 
@@ -31,12 +30,10 @@ async def test_missing_vault_and_restart_identity(tmp_path):
     await apply_migrations(path)
     app = build_test_app(path, enabled=True)
     runtime = app.state.media_workflows
-    async with app.router.lifespan_context(app):
-        assert runtime.reason == "MEDIA_KEY_MISSING" and not runtime.workers
-        assert not path.with_name("keyring.json").exists()
-    MediaSecretVault.initialize(path)
+    # 库里还没有密文：启动时补一份密钥，不再要求先跑密钥命令
     async with app.router.lifespan_context(app):
         assert runtime.ready and runtime.backend_instance_id.startswith("native:")
+        assert path.with_name("keyring.json").is_file()
         instance = runtime.backend_instance_id
     assert runtime.db is None
     async with app.router.lifespan_context(app):

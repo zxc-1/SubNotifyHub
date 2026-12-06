@@ -62,12 +62,11 @@ async def test_inventory_reuses_qualified_owned_variants_only(strm_db):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("legacy_filter", "expected_files"),
-    [({}, {"file"}), ({"video_extensions": None}, {"file"}), ({"video_extensions": ["MP4"]}, set())],
+    ("file_filter", "expected_files"),
+    [(None, {"file"}), ({"extensions": None}, {"file"}), ({"extensions": [".mp4"]}, set())],
     ids=["inherited", "null-inherits", "explicit-filter"],
 )
-async def test_imported_extension_filter_preserves_reusable_inventory(strm_db, legacy_filter, expected_files):
-    from services.media_workflows.library.legacy_import import normalize_import_subscription
+async def test_extension_filter_decides_which_inventory_files_are_reused(strm_db, file_filter, expected_files):
     from services.media_workflows.subscriptions.inventory import InventoryStore
 
     db, _, _ = strm_db
@@ -75,18 +74,14 @@ async def test_imported_extension_filter_preserves_reusable_inventory(strm_db, l
     await db.execute(
         "INSERT INTO mw_episode_files(binding_id,file_id,media_type,tmdb_id,season,episode,verified_at_ms) VALUES ('binding','file','tv',99,1,1,1)"
     )
-    subscription = normalize_import_subscription(
-        {
-            "id": "legacy-show",
-            "media_type": "tv",
-            "tmdb_id": 99,
-            "title": "Show",
-            "cloud_account_id": "legacy-account",
-            "root_id": "root",
-            **legacy_filter,
-        },
-        {"legacy-account": "binding"},
-    )
+    policy = {"quality": {}} if file_filter is None else {"quality": {}, "file_filter": {"min_bytes": None, "max_bytes": None, **file_filter}}
+    subscription = {
+        "tmdb_id": 99,
+        "media_type": "tv",
+        "target": {"binding_id": "binding", "root_id": "root"},
+        "selection": {"mode": "all", "include_specials": False},
+        "policy": policy,
+    }
 
     inventory = await InventoryStore(db).inspect(subscription)
 

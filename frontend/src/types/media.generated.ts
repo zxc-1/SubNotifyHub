@@ -1,7 +1,7 @@
 // 由 scripts/gen-media-types.mjs 从原生媒体后端合同生成，不要手改；合同变了就重新运行 pnpm gen:media-types。
-// media-contract-sha256: ac4008e8e63718e10e7c345fd03de518c5ec2c71d3a86aad820c5136a9a9bd74
-// media-contract-paths: 184
-// media-contract-operations: 219
+// media-contract-sha256: 25731f31a0d2ff6b3894f06b8282560e68f8d32b370a118093ac6cd70cb25d48
+// media-contract-paths: 180
+// media-contract-operations: 215
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -662,28 +662,6 @@ export interface components {
         ApiResponse_HistoryPage_: {
             /** @description 响应数据 */
             data?: components["schemas"]["HistoryPage"] | null;
-            /** @description 错误信息 */
-            error?: components["schemas"]["ErrorDetail"] | null;
-            /**
-             * Success
-             * @description 请求是否成功
-             */
-            success: boolean;
-            /**
-             * Timestamp
-             * @description 响应时间戳 (ISO 8601)
-             */
-            timestamp?: string;
-            /**
-             * Trace Id
-             * @description 请求追踪 ID
-             */
-            trace_id?: string | null;
-        };
-        /** ApiResponse[ImportPreviewView] */
-        ApiResponse_ImportPreviewView_: {
-            /** @description 响应数据 */
-            data?: components["schemas"]["ImportPreviewView"] | null;
             /** @description 错误信息 */
             error?: components["schemas"]["ErrorDetail"] | null;
             /**
@@ -4397,116 +4375,6 @@ export interface components {
             /** Expected Revision */
             expected_revision: number;
         };
-        /** ImportCommit */
-        ImportCommit: {
-            /** Digest */
-            digest: string;
-            /** Expected Revision */
-            expected_revision: number;
-        };
-        /** ImportDefinition */
-        ImportDefinition: {
-            /** External Id */
-            external_id: string;
-            /** Field Report */
-            field_report: {
-                [key: string]: components["schemas"]["ImportFieldResult"];
-            };
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "subscription" | "strm_profile";
-            /** Manual Source Count */
-            manual_source_count: number;
-            /** Original Enabled */
-            original_enabled?: boolean | null;
-            /** Schedule Report */
-            schedule_report?: {
-                [key: string]: unknown;
-            } | null;
-            /** Validation Budget */
-            validation_budget?: {
-                [key: string]: unknown;
-            } | null;
-        };
-        /** ImportFieldIssue */
-        ImportFieldIssue: {
-            /** Code */
-            code: string;
-            /** Count */
-            count: number;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "requires_review" | "not_applicable";
-        };
-        /** ImportFieldResult */
-        ImportFieldResult: {
-            /** Aliases */
-            aliases?: {
-                [key: string]: string[];
-            } | null;
-            /** Code */
-            code?: string | null;
-            counts?: components["schemas"]["ImportSourceCounts"] | null;
-            /** Issues */
-            issues?: components["schemas"]["ImportFieldIssue"][] | null;
-            /** Original */
-            original?: boolean | number | string | null;
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "converted" | "requires_review" | "not_applicable";
-            /** Target */
-            target: string | null;
-            /** Value */
-            value?: string | number | boolean | unknown[] | {
-                [key: string]: unknown;
-            } | null;
-        };
-        /** ImportMapping */
-        ImportMapping: {
-            /** Entity Kind */
-            entity_kind: string;
-            /** External Id */
-            external_id: string;
-            /** Local Id */
-            local_id: string;
-        };
-        /** ImportPreviewView */
-        ImportPreviewView: {
-            /** Can Import */
-            can_import: number;
-            /** Config Revision */
-            config_revision: number;
-            /** Conflicts */
-            conflicts: {
-                [key: string]: unknown;
-            }[];
-            /** Definitions */
-            definitions: components["schemas"]["ImportDefinition"][];
-            /** Digest */
-            digest: string;
-            /** Expires At */
-            expires_at: string;
-            /** Import Id */
-            import_id: string;
-            /** Mappings */
-            mappings: components["schemas"]["ImportMapping"][];
-            /** Revision */
-            revision: number;
-            /** Source Instance Id */
-            source_instance_id: string;
-            /** State */
-            state: string;
-            /** Warnings */
-            warnings: {
-                [key: string]: unknown;
-            }[];
-        };
         /** ImportReport */
         ImportReport: {
             /** Converted Fields */
@@ -4533,15 +4401,6 @@ export interface components {
             total: number;
             /** Updated */
             updated: (string | number)[];
-        };
-        /** ImportSourceCounts */
-        ImportSourceCounts: {
-            /** Requires Rebind */
-            requires_rebind: number;
-            /** Total */
-            total: number;
-            /** Unchecked */
-            unchecked: number;
         };
         /** ImportView */
         ImportView: {
@@ -4706,47 +4565,6 @@ export interface components {
         "LegacyDirectory-Output": {
             [key: string]: unknown;
         };
-        /** LegacyExport */
-        LegacyExport: {
-            /** Binding Mapping */
-            binding_mapping?: {
-                [key: string]: string;
-            };
-            /** Legacy Artifacts */
-            legacy_artifacts?: {
-                [key: string]: unknown;
-            }[];
-            /** Legacy Playback */
-            legacy_playback?: {
-                [key: string]: unknown;
-            };
-            /** Native Base Url */
-            native_base_url?: string | null;
-            /** Search Config */
-            search_config?: {
-                [key: string]: unknown;
-            };
-            /** Secret Bindings */
-            secret_bindings?: {
-                [key: string]: unknown;
-            };
-            /** Source Instance Id */
-            source_instance_id: string;
-            /** Source Timezone */
-            source_timezone?: string | null;
-            /** Strm Profiles */
-            strm_profiles?: {
-                [key: string]: unknown;
-            }[];
-            /** Subscriptions */
-            subscriptions?: {
-                [key: string]: unknown;
-            }[];
-            /** Tg Channels */
-            tg_channels?: {
-                [key: string]: unknown;
-            }[];
-        };
         /** LegacyOrganizationDocument */
         "LegacyOrganizationDocument-Input": {
             /**
@@ -4811,22 +4629,6 @@ export interface components {
             tmdbDirectoryConfig: {
                 [key: string]: components["schemas"]["LegacyDirectory-Input"];
             };
-        };
-        /** LegacyStrmPlan */
-        LegacyStrmPlan: {
-            /**
-             * Direction
-             * @enum {string}
-             */
-            direction: "adopt" | "rollback";
-            /** Expected Revision */
-            expected_revision: number;
-            /** Original Plan Id */
-            original_plan_id?: string | null;
-            /** Profile Id */
-            profile_id: string;
-            /** Relative Paths */
-            relative_paths: string[];
         };
         /** LifeMonitorAccountView */
         LifeMonitorAccountView: {
@@ -5986,7 +5788,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "organize" | "strm" | "strm_cleanup" | "strm_adopt" | "share_receive";
+            kind: "organize" | "strm" | "strm_cleanup" | "share_receive";
             /** Plan Id */
             plan_id: string;
             /** Revision */

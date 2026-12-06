@@ -232,15 +232,12 @@ async def test_cleanup_preserves_a_file_when_its_parent_tree_left_the_subscripti
 
 
 @pytest.mark.asyncio
-async def test_expiry_skips_unknown_watermark_and_archives_stale_unscheduled_subscriptions(strm_db):
+async def test_expiry_waits_for_the_scheduler_and_archives_stale_unscheduled_subscriptions(strm_db):
     from application.usecases.media_workflows.subscription_lifecycle import SubscriptionLifecycle
-    from tests.integration.media_workflows.test_subscription_api import tv
 
     commands, _, runner, now = await _wire_manual_subscription(strm_db, {"e01": ("Show.S01E01.720p.mkv", (1,))}, (-1, -1))
     actor = operator()
     item = await _activate_manual_subscription(commands, actor, {"mode": "explicit", "seasons": [1]}, {})
-    untouched = (await commands.create(actor, {**tv(), "variant": "unknown-last-save", "lifecycle": "paused"}, "other"))["subscription"]
-    await commands.db.execute("UPDATE mw_subscriptions SET created_origin='import' WHERE subscription_id=?", (untouched["subscription_id"],))
     first = await commands.run(actor, item["subscription_id"], item["revision"], "first")
     assert (await _finish_subscription(runner, commands.jobs, first.job_id, now))["state"] == "succeeded"
     await configure(commands, inactive_days=2)
@@ -254,7 +251,6 @@ async def test_expiry_skips_unknown_watermark_and_archives_stale_unscheduled_sub
     await commands.db.execute("UPDATE mw_runtime_control SET scheduler_paused=0")
     assert await lifecycle.expire_inactive(now[0]) == 1
     assert (await commands.get(actor, item["subscription_id"]))["lifecycle"] == "archived"
-    assert (await commands.get(actor, untouched["subscription_id"]))["lifecycle"] == "paused"
     assert await lifecycle.expire_inactive(now[0]) == 0
 
 

@@ -1,5 +1,7 @@
 # 原生媒体工作流后端 Implementation Plan
 
+> 2026-12-06 起：MediaHelp 存量导入（`/api/media/imports/*`）、旧 STRM 原位接管（`strm_adopt`）和 `cutover-check` 已删除；库和密钥由服务启动时自动准备，001–019 合成了 `001_baseline.sql`。以[独立完整设计](../specs/2026-12-06-native-media-standalone-design.md)为准，本文相关章节只作历史记录。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 >
 > 本项目执行时默认采用 executing-plans 串行推进；是否使用子代理遵循当前用户指令和 AGENTS.md。本文记录后端范围与实施步骤，当前执行授权和生产状态见 Global Constraints。

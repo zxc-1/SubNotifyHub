@@ -142,11 +142,7 @@ async def _config(db: Db | SqlTransaction, revision: int | None = None) -> tuple
 
 
 def _saved_data(item: dict) -> dict:
-    data = {key: item[key] for key in SubscriptionInput.model_fields if key in item}
-    display_name = data.get("display_name")
-    if item["created_origin"] == "import" and isinstance(display_name, str) and not display_name.strip():
-        data["display_name"] = None
-    return data
+    return {key: item[key] for key in SubscriptionInput.model_fields if key in item}
 
 
 def _validate(data: dict) -> dict:
@@ -448,7 +444,7 @@ class SubscriptionUsecase:
         owner = require_subscription_scope(actor)
         async with self.db.transaction() as tx:
             raw = await self.store.get(subscription_id, owner, tx=tx, private=True)
-            item = {key: value for key, value in raw.items() if key not in {"manual_sources", "legacy_schedule_review"}}
+            item = {key: value for key, value in raw.items() if key != "manual_sources"}
             _, config = await _config(tx)
             snapshot = await self._sources_in(tx, config, raw["target"]["binding_id"])
         return self._with_sources(item, raw, config, snapshot)
@@ -681,8 +677,6 @@ class SubscriptionUsecase:
         self.store.revision(item, edit.revision)
         if edit.verify_target:
             await self._require_verified_target(tx, data["target"]["binding_id"])
-        if "legacy_schedule_review" in item:
-            data["legacy_schedule_review"] = _legacy_schedule_review(item, edit.patch, data)
         if edit.action == "archive" and await self.store.active_run_in(tx, subscription_id, owner):
             raise MediaWorkflowError("JOB_ALREADY_ACTIVE", "subscription has an active run")
         other = await self.store.find_in(tx, owner, data)
@@ -835,16 +829,9 @@ class SubscriptionUsecase:
             return None
         revision, config = await _config(tx, occurrence.config_revision)
         try:
-            if review := item.get("legacy_schedule_review"):
-                # An older release could already have scheduled the placeholder before this restart.
-                item["schedule"]["enabled"] = False
-                await self.store.replace_in(tx, occurrence.subject_id, LIBRARY_OWNER, item, occurrence.now_ms)
-                await self._schedule(tx, occurrence.subject_id, item)
-                await self._event(tx, occurrence.context, await self.store.get(occurrence.subject_id, LIBRARY_OWNER, tx=tx))
-                raise MediaWorkflowError("LEGACY_SCHEDULE_REVIEW_REQUIRED", "请选择旧订阅的计划表达式和时区", details={"reason": review})
             return (await self._run_in(tx, item, revision, config, occurrence.context)).job_id
         except MediaWorkflowError as exc:
-            if exc.code not in {"SEARCH_NOT_CONFIGURED", "INVALID_STATE", "VALIDATION_ERROR", "LEGACY_SCHEDULE_REVIEW_REQUIRED"}:
+            if exc.code not in {"SEARCH_NOT_CONFIGURED", "INVALID_STATE", "VALIDATION_ERROR"}:
                 raise
             await self.jobs.events.append_in(
                 tx,
@@ -1174,15 +1161,6 @@ def _batch_summary(counts: dict) -> str:
     started = counts.get("created", 0) + counts.get("reused", 0)
     summary = f"共 {sum(counts.values())} 个订阅：{started} 个开始运行，{counts.get('failed', 0)} 个没能开始"
     return summary + (f"，{counts['skipped']} 个跳过" if counts.get("skipped") else "")
-
-
-def _legacy_schedule_review(item: dict, patch: dict, data: dict) -> object:
-    """An imported subscription keeps its schedule review until an edit picks both the cron expression and the timezone."""
-    schedule_patch = patch.get("schedule") or {}
-    review = None if {"cron", "timezone"} <= schedule_patch.keys() else item["legacy_schedule_review"]
-    if review and data["schedule"]["enabled"] and (data["lifecycle"] == "active" or schedule_patch.get("enabled")):
-        raise MediaWorkflowError("LEGACY_SCHEDULE_REVIEW_REQUIRED", "请选择旧订阅的计划表达式和时区", details={"reason": review})
-    return review
 
 
 SubscriptionCommands = SubscriptionUsecase

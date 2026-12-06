@@ -304,39 +304,6 @@ async def test_disabled_maintenance_can_run_manually_and_archive_preserves_histo
     assert rejected.status_code == 409
 
 
-async def test_maintenance_migration_preserves_existing_schedules_secrets_and_is_idempotent(tmp_path, monkeypatch):
-    from integrations.media_workflows.secret_vault import MediaSecretVault
-    from services.media_workflows import migrations
-    from services.media_workflows.db import Db
-    from services.media_workflows.stores.schedules import ScheduleStore
-    from services.media_workflows.stores.secrets import SecretsStore
-
-    scripts = migrations.SCRIPTS[: migrations.SCRIPTS.index("015_media_maintenance.sql") + 1]
-    path = tmp_path / "migration.db"
-    monkeypatch.setattr(migrations, "SCRIPTS", scripts[:-1])
-    await migrations.apply_migrations(path)
-    vault = MediaSecretVault.initialize(path)
-    db = await Db.open(path)
-    async with db.transaction() as tx:
-        schedule = await ScheduleStore(db).upsert_in(tx, "strm_task", "existing-strm-task", "0 3 * * *", "Asia/Shanghai", True, now_ms=100)
-        secret = await SecretsStore(db, vault).put({"access": "retained-secret"}, purpose="share_access", owner_ref="test", created_at_ms=100, tx=tx)
-    before = dict(await db.fetchone("SELECT * FROM mw_schedules WHERE schedule_id=?", (schedule,)))
-    await db.close()
-    monkeypatch.setattr(migrations, "SCRIPTS", scripts)
-    report = await migrations.apply_migrations(path)
-    assert report.current_version == 15 and len(report.applied) == 1
-    assert not (await migrations.apply_migrations(path)).applied
-    db = await Db.open(path)
-    try:
-        assert dict(await db.fetchone("SELECT * FROM mw_schedules WHERE schedule_id=?", (schedule,))) == before
-        assert await SecretsStore(db, vault).get(secret, purpose="share_access", owner_ref="test", now_ms=100) == {"access": "retained-secret"}
-        assert not await db.fetchall("PRAGMA foreign_key_check")
-        async with db.transaction() as tx:
-            await ScheduleStore(db).upsert_in(tx, "maintenance_task", "maintenance", "0 4 * * *", "Asia/Shanghai", False)
-    finally:
-        await db.close()
-
-
 async def test_retry_reprepares_failed_targets_and_keeps_confirmed_clears(media_client):
     client = media_client
     await _binding(client, "first")

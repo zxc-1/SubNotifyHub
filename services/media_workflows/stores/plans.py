@@ -24,7 +24,6 @@ _ACTION_KINDS = {
     "organize": {"mkdir", "rename", "move", "copy", "skip"},
     "strm": {"write_strm", "relocate_strm", "skip"},
     "strm_cleanup": {"remove_strm", "skip"},
-    "strm_adopt": {"adopt_strm", "skip"},
     "share_receive": {"mkdir", "receive", "skip"},
 }
 _PLAN_VIEW = """

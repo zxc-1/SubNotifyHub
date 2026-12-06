@@ -36,7 +36,7 @@ class SourceCleanupView(BaseModel):
 class PlanView(BaseModel):
     plan_id: str
     job_id: str
-    kind: Literal["organize", "strm", "strm_cleanup", "strm_adopt", "share_receive"]
+    kind: Literal["organize", "strm", "strm_cleanup", "share_receive"]
     state: Literal["building", "ready", "executing", "complete", "partial", "stale", "cancelled"]
     revision: int
     digest: str

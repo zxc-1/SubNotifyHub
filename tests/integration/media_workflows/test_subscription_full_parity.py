@@ -128,20 +128,19 @@ async def test_archived_subscription_can_be_recreated_and_keeps_old_receipts(str
 
 
 @pytest.mark.asyncio
-async def test_new_never_saved_subscription_expires_but_unknown_import_watermark_survives(strm_db):
+async def test_new_never_saved_subscription_expires_after_the_inactive_window(strm_db):
     commands = await make_commands(strm_db)
     actor = operator()
     now = [100_000]
     commands.jobs.clock = lambda: now[0]
     await change_defaults(commands, {"cleanup": {"inactive_days": 2}})
     local = (await commands.create(actor, {**tv(), "lifecycle": "paused"}, "local"))["subscription"]
-    imported = (await commands.create(actor, {**tv(), "tmdb_id": 100, "lifecycle": "paused"}, "import"))["subscription"]
-    await commands.db.execute("UPDATE mw_subscriptions SET created_origin='import' WHERE subscription_id=?", (imported["subscription_id"],))
-    now[0] += 3 * 86_400_000
     service = SubscriptionLifecycle(commands, None, None, None)
+    now[0] += 86_400_000
+    assert await service.expire_inactive(now[0]) == 0
+    now[0] += 2 * 86_400_000
     assert await service.expire_inactive(now[0]) == 1
     assert (await commands.get(actor, local["subscription_id"]))["lifecycle"] == "archived"
-    assert (await commands.get(actor, imported["subscription_id"]))["lifecycle"] == "paused"
 
 
 @pytest.mark.asyncio

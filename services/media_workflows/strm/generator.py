@@ -467,10 +467,6 @@ class StrmGenerator:
             owner = resolve_mapping(mappings, parents)
             if owner is None or owner.profile_id != profile["profile_id"] or not _eligible(profile, entry.name, entry.size):
                 continue
-            adopted = await self.store.adopted_path(profile["profile_id"], profile["binding_id"], file_id)
-            if adopted:
-                yield file_id, adopted
-                continue
             if used_templates is not None and "active_naming_templates" in profile:
                 media_type = match["media_type"]
                 used_templates[media_type] = profile["active_naming_templates"].get(media_type)
@@ -529,11 +525,8 @@ class StrmGenerator:
         if not (await self._staging_roots(profile)).isdisjoint(parents):
             raise _analysis_review()
         if relative_path is not None:
-            adopted = await self.store.adopted_path(profile["profile_id"], profile["binding_id"], file_id)
-            if adopted is None:
-                name = _organized_filename(profile, matches[0], entry)
-                adopted = f"{directory}/{name}" if directory else name
-            if adopted != relative_path:
+            name = _organized_filename(profile, matches[0], entry)
+            if (f"{directory}/{name}" if directory else name) != relative_path:
                 raise _analysis_review()
 
     async def _repairs(self, profile: dict, artifact_id: str | None, analysis_ref: dict | None):
@@ -639,8 +632,6 @@ class StrmGenerator:
                     yield file_id, None
                     continue
                 target = self.target(profile, mappings, relative, size, parents)
-                if target is not None:
-                    target = await self.store.adopted_path(profile["profile_id"], profile["binding_id"], file_id) or target
             except MediaWorkflowError as exc:
                 yield file_id, exc
             else:

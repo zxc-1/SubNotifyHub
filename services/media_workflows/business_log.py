@@ -1,11 +1,15 @@
 """Projection of committed media workflow events onto the existing business log."""
 
 from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 from core import logging as logctx
 from core.logging import get_biz_logger
 from domain.media_workflows.models import CommandContext
 from services.media_workflows.stores.events import clean_event_text, event_payload
+
+if TYPE_CHECKING:
+    from services.media_workflows.migration_backup import PreparedDatabase
 
 
 class MediaBusinessLog:
@@ -21,6 +25,17 @@ class MediaBusinessLog:
             logctx.set_step(f"{job_id}/{attempt_no}"),
         ):
             yield
+
+    def storage_prepared(self, prepared: "PreparedDatabase") -> None:
+        if prepared.created:
+            self.log.ok("✅ 原生媒体库已新建：首次启动自动建库。无需操作。", 版本=prepared.current_version)
+            return
+        self.log.ok(
+            "✅ 原生媒体库已自动升级：升级前的库和密钥已备份。无需操作。",
+            版本=prepared.current_version,
+            本次迁移=list(prepared.applied),
+            备份目录=str(prepared.backup) if prepared.backup else None,
+        )
 
     def stage_result(self, state: str, counts: dict, code: str | None = None) -> None:
         level = "ok" if state == "succeeded" else "fail" if state == "failed" else "warn"

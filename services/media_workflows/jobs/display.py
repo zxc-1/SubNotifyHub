@@ -33,8 +33,6 @@ _NAMES = {
     "transfer.execute": "转存",
     "acquisition.offline": "离线下载",
     "resource.unlock": "资源解锁",
-    "legacy.preview": "旧数据导入预览",
-    "legacy.import": "旧数据导入",
     "bot.organization": "Bot 整理",
     "directory.action": "目录操作",
 }
@@ -68,8 +66,5 @@ def job_display(kind, payload):
     elif kind.startswith("strm.") or "strm_followup" in payload:
         source = payload.get("strm_followup", payload).get("profile", {})
         business_type, default = "strm", default if kind.startswith("strm.") else "STRM 生成"
-    elif kind == "legacy.preview" and isinstance(payload.get("source_instance_id"), str):
-        # 几个旧实例的预览并排时靠实例名区分
-        default = f"{default}（{payload['source_instance_id']}）"
     name = source.get("display_name") or source.get("name") or source.get("title") or default
     return {"task_name": clean_event_text(str(name))[:256], "task_type": business_type}

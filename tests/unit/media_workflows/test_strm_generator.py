@@ -598,21 +598,3 @@ async def test_full_generation_reads_snapshot_files_in_bounded_pages(strm_db, tm
     assert progress[1:3] == [(128, 1), (256, 1)]
     events = await generator.db.fetchone("SELECT count(*) FROM mw_job_events WHERE job_id=? AND step_key LIKE 'write%'", (claim.job_id,))
     assert events[0] < 10
-
-
-@pytest.mark.asyncio
-async def test_adopted_strm_keeps_legacy_relative_path_in_full_generation(strm_db, tmp_path):
-    from hashlib import sha256
-
-    jobs, store, profile, drive, _, generator, scanner = await setup_library(strm_db, tmp_path)
-    snapshot = await scan(jobs, scanner)
-    claim = await new_claim(jobs, profile["profile_id"], "adopt")
-    legacy = tmp_path / "strm/Old Naming.strm"
-    legacy.parent.mkdir()
-    legacy.write_bytes(b"legacy")
-    artifact = await generator.writer.write(claim, profile, "file", legacy.name, adopt_digest=sha256(b"legacy").hexdigest())
-    new = await new_claim(jobs, profile["profile_id"], "ordinary")
-    result = await generator.run(new, profile["profile_id"], "full", snapshot, [])
-    assert result["changed"] == 0
-    assert legacy.exists() and not legacy.with_name("Film.strm").exists()
-    assert (await store.get_artifact(artifact["artifact_id"]))["relative_path"] == legacy.name

@@ -37,11 +37,9 @@ class PlanDispatcher:
         strm: PlanHandler | None = None,
         organize: PlanHandler | None = None,
         share_receive: PlanHandler | None = None,
-        strm_adopt: PlanHandler | None = None,
         strm_control: PlanHandler | None = None,
         organize_control: PlanHandler | None = None,
         share_receive_control: PlanHandler | None = None,
-        strm_adopt_control: PlanHandler | None = None,
     ) -> None:
         self.plans = plans
         self._handlers = {
@@ -49,14 +47,12 @@ class PlanDispatcher:
             "strm_cleanup": strm,
             "organize": organize,
             "share_receive": share_receive,
-            "strm_adopt": strm_adopt,
         }
         self._controls = {
             "strm": strm_control,
             "strm_cleanup": strm_control,
             "organize": organize_control,
             "share_receive": share_receive_control,
-            "strm_adopt": strm_adopt_control,
         }
 
     def handler(self, plan_kind: str) -> PlanHandler:

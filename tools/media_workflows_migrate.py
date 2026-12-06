@@ -1,8 +1,9 @@
-"""Explicit schema check, migration, backup and restore for the native media database.
+"""Schema check, migration, backup and restore for the native media database, for troubleshooting.
 
-apply and restore take the exclusive maintenance lock, so they refuse to run while the service has the database open.
-Before running pending migrations apply writes the database and keyring.json, as one batch, into backups/ beside the
-database; restore puts such a batch back (see docs/superpowers/runbooks/native-media-backend.md).
+The service prepares the database itself at start (services.media_workflows.migration_backup.prepare_database). apply
+does the same by hand: with migrations pending it takes the exclusive maintenance lock, so it refuses to run while the
+service has the database open, and writes the database and keyring.json, as one batch, into backups/ beside the
+database first. restore puts such a batch back (see docs/superpowers/runbooks/native-media-backend.md).
 """
 
 import argparse
@@ -13,17 +14,17 @@ import sys
 from pathlib import Path
 
 from domain.media_workflows.errors import MediaWorkflowError
+from services.media_workflows import migrations
 from services.media_workflows.jobs.retention import offline_maintenance_guard
-from services.media_workflows.migration_backup import backup_before_migration, restore_backup
-from services.media_workflows.migrations import apply_migrations, backup_database, check_schema
+from services.media_workflows.migration_backup import prepare_database, restore_backup
+from services.media_workflows.migrations import backup_database, check_schema
 
 
 def _apply(db: Path) -> dict:
-    db.parent.mkdir(parents=True, exist_ok=True)
-    with offline_maintenance_guard(db):
-        batch = backup_before_migration(db)
-        report = asyncio.run(apply_migrations(db))
-    return {"applied": report.applied, "current_version": report.current_version, "backup": str(batch) if batch else None}
+    prepared = prepare_database(db)
+    if prepared is None:
+        return {"applied": [], "current_version": len(migrations.SCRIPTS), "backup": None}
+    return {"applied": prepared.applied, "current_version": prepared.current_version, "backup": str(prepared.backup) if prepared.backup else None}
 
 
 def _restore(db: Path, batch: Path) -> dict:
