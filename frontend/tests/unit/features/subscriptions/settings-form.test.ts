@@ -256,7 +256,7 @@ describe('订阅设置表单', () => {
       're0',
       'crawler',
     ])
-    expect(search.find('[data-item="crawler"]').text()).toContain('全局停用')
+    expect(search.find('[data-item="crawler"]').text()).toContain('全局停用：来源已关闭')
     await search.find('[data-item="re0"] [data-move="up"]').trigger('click')
     expect(search.findAll('[data-item]').map((i) => i.attributes('data-item'))).toEqual([
       're0',
