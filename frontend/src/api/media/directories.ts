@@ -2,7 +2,8 @@
 // 后端：admin/routes_media_cloud_accounts.py、routes_media_directories.py，挂在 /api/media。
 import type { ApiClient } from '@/api/client'
 import { useApi } from '@/composables/useApi'
-import type { BindingView, CloudAccountView, DirPage } from '@/types/media'
+import type { BindingView, CloudAccountPatch, CloudAccountView, DirPage } from '@/types/media'
+import { createIntent, sendIntent, type WriteIntent } from './request'
 import { MEDIA_API } from './system'
 
 export interface DirectoriesQuery {
@@ -67,6 +68,23 @@ export function mediaDirectoriesApi(api: ApiClient) {
       }),
     directories: (query: DirectoriesQuery, signal?: AbortSignal) =>
       api.get<DirPage>(`${MEDIA_API}/directories`, { ...query }, { signal, noCache: true }),
+    /** 改账号（订阅设置里改每个账号的默认目录）；版本号是账号自己的 revision */
+    accountIntent(
+      bindingId: string,
+      revision: number,
+      changes: Omit<CloudAccountPatch, 'expected_revision'>,
+      description: string,
+    ): WriteIntent<CloudAccountView> {
+      return createIntent<CloudAccountView>({
+        method: 'PATCH',
+        path: `${MEDIA_API}/cloud-accounts/${encodeURIComponent(bindingId)}`,
+        body: { expected_revision: revision, ...changes },
+        description,
+      })
+    },
+    send<T>(intent: WriteIntent<T>): Promise<T> {
+      return sendIntent(api, intent)
+    },
   }
 }
 
