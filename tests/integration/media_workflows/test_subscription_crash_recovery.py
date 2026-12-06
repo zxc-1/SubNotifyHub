@@ -267,3 +267,52 @@ async def test_competing_inventory_preserves_existing_115_operation_evidence(str
             assert await transfers.receipts.get(request.operation_key) is None
     finally:
         await restarted.close()
+
+
+async def _series_claim(jobs, key, episodes):
+    subscription = {
+        "target": {"binding_id": "binding", "root_id": "root"},
+        "media_type": "tv",
+        "tmdb_id": 99,
+        "selection": {"mode": "explicit", "seasons": [1], "episode_ranges": {"1": {"min_episode": min(episodes), "max_episode": max(episodes)}}},
+        "policy": {"quality": {"min_resolution": "1080p"}},
+    }
+    context = CommandContext("admin:test", "admin_api", key, "trace-" + key, "native:test")
+    receipt = await jobs.create(JobCommand("subscription.run", key, key, {"subscription": subscription}, 1, "library:default", context))
+    claim = await jobs.claim(key, jobs.clock(), 60_000)
+    assert claim.job_id == receipt.job_id
+    return claim
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_promotion_holds_back_only_transfers_into_the_same_name(strm_db):
+    from tests.integration.media_workflows.test_subscription_pipeline import SubscriptionDrive
+
+    class LostPromotion(SubscriptionDrive):
+        async def move(self, binding_id, file_id, parent_id, operation_key):
+            if file_id == "received-first":
+                self.calls.append(("move", binding_id, file_id, parent_id, operation_key))
+                raise OSError("the move timed out before the provider answered")
+            return await super().move(binding_id, file_id, parent_id, operation_key)
+
+    db, secrets, _ = strm_db
+    now = 10_000
+    sources = {"first": ("Show.S01E01.1080p.mkv", (1,)), "second": ("Show.S01E02.1080p.mkv", (2,)), "same-name": ("show.s01e01.1080p.MKV", (3,))}
+    drive = LostPromotion(sources)
+    transfers, runner = _transfer_worker(db, secrets, drive, worker="worker", clock=lambda: now)
+    secret = await secrets.put({"share_code": "synthetic"}, purpose="share_access", owner_ref="library:default", created_at_ms=now)
+    parent = await _series_claim(transfers.jobs, "subscription", (1, 2, 3))
+    (first,) = await transfers.submit(parent, (_request(drive, secret, "first", 1),))
+    assert await runner.run_once()
+    assert (await transfers.jobs.get(first))["state"] == "reconciling"
+    assert (await transfers.receipts.get("receive-first:promote"))["state"] == "unknown"
+
+    (second,) = await transfers.submit(parent, (_request(drive, secret, "second", 2),))
+    (same_name,) = await transfers.submit(parent, (_request(drive, secret, "same-name", 3),))
+    assert await runner.run_once()
+    assert await runner.run_once()
+    assert (await transfers.jobs.get(second))["state"] == "succeeded"
+    held = await transfers.jobs.get(same_name)
+    assert (held["state"], held["error"]["code"]) == ("waiting_retry", "CLOUD_PATH_BUSY")
+    assert (await transfers.receipts.get("receive-same-name:promote")) is None
+    assert [call[2] for call in drive.calls if call[0] == "move"] == ["received-first", "received-second"]

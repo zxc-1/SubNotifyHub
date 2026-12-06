@@ -24,7 +24,14 @@ class JobCommands:
         return await self.requests.execute(context.actor_key, "jobs.cleanup-zombies", key, {"stale_minutes": stale_minutes}, command)
 
     async def update(self, context: CommandContext, key: str, action: str, job_id: str, body: dict) -> tuple[int, dict]:
-        actions = {"cancel": self.jobs.cancel_in, "retry": self.jobs.retry_in, "resume": self.jobs.resume_in, "priority": self.jobs.reprioritize_in}
+        actions = {
+            "cancel": self.jobs.cancel_in,
+            "retry": self.jobs.retry_in,
+            "resume": self.jobs.resume_in,
+            "priority": self.jobs.reprioritize_in,
+            "recheck": self.jobs.recheck_in,
+            "mark_not_applied": self.jobs.mark_not_applied_in,
+        }
         if action not in actions:
             raise MediaWorkflowError("ACTION_NOT_SUPPORTED", "未知的任务操作")
 

@@ -74,7 +74,7 @@ class DirectoryDrive(FakeDrive):
 
 
 @asynccontextmanager
-async def components(path, drive):
+async def components(path, drive, *, clock=None):
     await apply_migrations(path)
     MediaSecretVault.initialize(path)
     async with AsyncExitStack() as stack:
@@ -85,11 +85,11 @@ async def components(path, drive):
                VALUES ('binding','pan115','principal:binding','env','verified',0),
                       ('other','pan115','principal:other','env','verified',0)"""
         )
-        jobs = JobStore(db)
+        jobs = JobStore(db) if clock is None else JobStore(db, clock=clock)
         actions = DirectoryActions(LibraryStore(db, jobs), jobs, ReceiptStore(db, jobs), IdempotencyStore(db, MediaSecretVault.open(path)), drive)
         registry = JobRegistry()
         registry.register("directory.action", actions.handle, control=actions.control)
-        runner = JobRunner(jobs, registry, worker_id="directory-test", lease_ms=5_000, heartbeat_ms=250)
+        runner = JobRunner(jobs, registry, worker_id="directory-test", lease_ms=5_000, heartbeat_ms=250, clock=clock)
         app = FastAPI()
         app.state.media_workflows = SimpleNamespace(directory_actions=actions, backend_instance_id="native:test", require_ready=lambda: None)
         app.state.actor = "tester"
@@ -310,6 +310,120 @@ async def test_cancel_after_uncertain_delete_reconciles_without_deleting_remaini
         assert result["effects"]["unknown_operations"] == 0
         assert len(drive.writes) == 1
         assert sum(("binding", file_id) in drive.entries for file_id in (SOURCE, TARGET)) == 1
+
+
+class LostDeleteDrive(DirectoryDrive):
+    """Loses the reply to deleting the selected entries and cannot read them afterwards; other writes answer normally."""
+
+    def __init__(self, *lost):
+        super().__init__()
+        self.lost = set(lost)
+        self.unreadable = set()
+
+    async def stat(self, binding_id, file_id):
+        if file_id in self.unreadable:
+            raise MediaWorkflowError("UPSTREAM_ERROR", "metadata temporarily unavailable")
+        return await super().stat(binding_id, file_id)
+
+    async def delete(self, binding_id, file_id, operation_key):
+        await super().delete(binding_id, file_id, operation_key)
+        if file_id in self.lost:
+            self.unreadable.add(file_id)
+            raise MediaWorkflowError("OPERATION_OUTCOME_UNKNOWN", "delete reply lost")
+
+
+async def preview_as(env, key, operation, **body):
+    receipt = await submit(env, "/preview", {"operation": operation, "binding_id": "binding", **body}, key)
+    assert await env.runner.run_once()
+    return await env.jobs.get(receipt["job_id"])
+
+
+@pytest.mark.asyncio
+async def test_an_operation_with_an_unknown_outcome_holds_back_only_work_on_its_own_paths(tmp_path):
+    drive = LostDeleteDrive("lost")
+    drive.add(CloudEntry("binding", "lost", SOURCE, "Lost.mkv", False, 5, "sha1", None, 1))
+    drive.add(CloudEntry("binding", "kept", TARGET, "Kept.mkv", False, 5, "sha1", None, 1))
+    async with components(tmp_path / "directory.db", drive) as env:
+        unsettled = await confirm(env, await preview_as(env, "delete-preview", "delete", file_ids=["lost"]), key="delete")
+        assert await env.runner.run_once()
+        assert await env.runner.run_once()
+        assert (await env.jobs.get(unsettled["job_id"]))["state"] == "waiting_review"
+
+        elsewhere = await confirm(env, await preview_as(env, "rename-preview", "rename", file_ids=["kept"], name="Renamed.mkv"), key="rename")
+        assert await env.runner.run_once()
+        assert (await env.jobs.get(elsewhere["job_id"]))["state"] == "succeeded"
+
+        same_name = await confirm(env, await preview_as(env, "mkdir-preview", "mkdir", target_parent_id=SOURCE, name="lost.MKV"), key="mkdir")
+        assert await env.runner.run_once()
+        held = await env.jobs.get(same_name["job_id"])
+        assert (held["state"], held["error"]["code"]) == ("waiting_retry", "CLOUD_PATH_BUSY")
+        assert [(call[0], call[2]) for call in drive.writes] == [("delete", "lost"), ("rename", "kept")]
+
+
+@pytest.mark.asyncio
+async def test_a_held_review_is_checked_again_on_its_own_and_then_releases_its_path(tmp_path):
+    now = [1_000_000]
+    drive = LostDeleteDrive("lost")
+    drive.add(CloudEntry("binding", "lost", SOURCE, "Lost.mkv", False, 5, "sha1", None, 1))
+    async with components(tmp_path / "directory.db", drive, clock=lambda: now[0]) as env:
+        unsettled = await confirm(env, await preview_as(env, "delete-preview", "delete", file_ids=["lost"]), key="delete")
+        assert await env.runner.run_once()
+        assert await env.runner.run_once()
+        assert (await env.jobs.get(unsettled["job_id"]))["state"] == "waiting_review"
+        held = await confirm(env, await preview_as(env, "mkdir-preview", "mkdir", target_parent_id=SOURCE, name="Lost.mkv"), key="mkdir")
+        assert await env.runner.run_once()
+        assert (await env.jobs.get(held["job_id"]))["error"]["code"] == "CLOUD_PATH_BUSY"
+
+        drive.unreadable.clear()
+        now[0] += 59_999
+        assert not await env.runner.run_once()
+        now[0] += 1
+        assert await env.runner.run_once()
+        settled = await env.jobs.get(unsettled["job_id"])
+        assert (settled["state"], settled["effects"]["unknown_operations"]) == ("succeeded", 0)
+        assert await env.runner.run_once()
+        assert (await env.jobs.get(held["job_id"]))["state"] == "succeeded"
+        assert [(call[0], call[2]) for call in drive.writes] == [("delete", "lost"), ("mkdir", SOURCE)]
+
+
+@pytest.mark.asyncio
+async def test_marking_an_unreadable_operation_not_applied_releases_its_path(tmp_path):
+    now = [1_000_000]
+    drive = LostDeleteDrive("lost")
+    drive.add(CloudEntry("binding", "lost", SOURCE, "Lost.mkv", False, 5, "sha1", None, 1))
+    async with components(tmp_path / "directory.db", drive, clock=lambda: now[0]) as env:
+        unsettled = await confirm(env, await preview_as(env, "delete-preview", "delete", file_ids=["lost"]), key="delete")
+        assert await env.runner.run_once()
+        assert await env.runner.run_once()
+        held = await confirm(env, await preview_as(env, "mkdir-preview", "mkdir", target_parent_id=SOURCE, name="Lost.mkv"), key="mkdir")
+        assert await env.runner.run_once()
+        parked = await env.jobs.get(unsettled["job_id"])
+        await env.jobs.mark_not_applied(parked["job_id"], parked["revision"], "115 里已经没有这个文件，按没做成处理")
+        now[0] += 60_000
+        assert await env.runner.run_once()
+        assert (await env.jobs.get(held["job_id"]))["state"] == "succeeded"
+        assert (await env.jobs.get(unsettled["job_id"]))["state"] == "cancelled"
+        assert [call[0] for call in drive.writes] == ["delete", "mkdir"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_local_writes_hold_back_no_cloud_work_and_unreadable_ones_hold_the_whole_account(tmp_path):
+    from tests.media_workflows_support import unsettled_operation
+
+    drive = DirectoryDrive()
+    async with components(tmp_path / "directory.db", drive) as env:
+        await unsettled_operation(env.db, env.jobs, "write_strm", {"binding_id": "binding", "path_key": "/strm/a.strm"})
+        await unsettled_operation(env.db, env.jobs, "something.new", {"binding_id": "other"}, binding_id="other")
+        renamed = await confirm(env, await preview_as(env, "rename-preview", "rename", file_ids=[SOURCE], name="Renamed"), key="rename")
+        assert await env.runner.run_once()
+        assert (await env.jobs.get(renamed["job_id"]))["state"] == "succeeded"
+
+        await unsettled_operation(env.db, env.jobs, "something.new", {"binding_id": "binding"})
+        moved = await confirm(env, await preview_as(env, "move-preview", "move", file_ids=[SOURCE], target_parent_id=TARGET), key="move")
+        assert await env.runner.run_once()
+        held = await env.jobs.get(moved["job_id"])
+        assert (held["state"], held["error"]["code"]) == ("waiting_retry", "CLOUD_PATH_BUSY")
+        assert [call[0] for call in drive.writes] == ["rename"]
 
 
 @pytest.mark.asyncio
