@@ -54,8 +54,10 @@ test.describe('原生媒体后端的导航开关', () => {
     await expect(media).toHaveAttribute('href', '/admin/subscriptions')
     await media.click()
     await expect(page).toHaveURL(/\/admin\/subscriptions$/)
+    // 夹具的能力表里 STRM 也可用：订阅后面跟着「STRM」
     await expect(page.locator('.media-tabs-primary a')).toHaveText([
       '订阅',
+      'STRM',
       '榜单',
       '重复清理',
       '入库监控',
