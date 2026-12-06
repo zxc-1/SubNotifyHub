@@ -104,6 +104,34 @@ describe('MediaShell · 原生订阅可用', () => {
     const dirs = await mountAt('/admin/subscriptions/smart-dirs')
     expect(dirs.find('.media-subnav a[aria-current="page"]').text()).toBe('智能目录')
 
+    // STRM 可用时排在订阅后面，STRM 页有自己的四个子页
+    capabilities.mockResolvedValue({
+      enabled: true,
+      subscription_backend: 'native',
+      features: {
+        subscriptions: { available: true, reason: null, actions: [] },
+        strm: { available: true, reason: null, actions: [] },
+      },
+    })
+    setActivePinia(createPinia())
+    const strm = await mountAt('/admin/strm/settings')
+    expect(strm.findAll('.media-tabs-primary a').map((t) => t.text())).toEqual([
+      '订阅',
+      'STRM',
+      '榜单',
+      '重复清理',
+      '入库监控',
+    ])
+    expect(strm.find('.media-tabs-primary a[aria-current="page"]').text()).toBe('STRM')
+    expect(strm.find('.media-subnav').attributes('aria-label')).toBe('STRM 子页面')
+    expect(strm.findAll('.media-subnav a').map((t) => t.text())).toEqual([
+      '任务',
+      '产物',
+      '分享播放',
+      '设置',
+    ])
+    expect(strm.find('.media-subnav a[aria-current="page"]').text()).toBe('设置')
+
     // 原生订阅不可用时没有这一组
     capabilities.mockResolvedValue({ enabled: true, subscription_backend: 'native', features: {} })
     setActivePinia(createPinia())

@@ -2,6 +2,8 @@ import { test, expect } from '@playwright/test'
 import { authAndMock, buttonsCoveredByToastClose, waitForEnterTransition } from './helpers'
 import { defaultConfig, mockNativeMedia } from './media-helpers'
 import { mockSubscriptions } from './subscription-helpers'
+import { mockStrm } from './strm-helpers'
+import { makeArtifact, makeStrmTask } from '../fixtures/media/strm'
 import { makeJob } from '../fixtures/media/jobs'
 import { makeMediaConfig } from '../fixtures/media/settings'
 import type { ConfigView } from '../../src/types/media'
@@ -10,6 +12,7 @@ import {
   makeItem,
   makeMovieSubscription,
   makeSearchSummary,
+  makeStrmProfile,
   makeSubscription,
 } from '../fixtures/media/subscriptions'
 
@@ -643,3 +646,70 @@ async function clipWithin(
     [navSelector, itemSelector] as const,
   )
 }
+
+test.describe('STRM on phones', () => {
+  test('任务列表、编辑抽屉、产物和设置在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
+    await authAndMock(page)
+    const media = await mockNativeMedia(page)
+    await mockStrm(page, media, {
+      tasks: [
+        makeStrmTask({
+          task_id: 't1',
+          name: '115 电影和一个很长很长的任务名字用来看会不会撑破屏幕',
+          path_mappings: [
+            {
+              mapping_id: 'm1',
+              cloud_root_id: '2345',
+              output_root: '/strm/movies/一个很长很长的输出目录名字用来看会不会撑破屏幕',
+              enabled: true,
+            },
+          ],
+        }),
+      ],
+      // 不属于任务的生成配置（订阅单独建的）：路径长、右边三个按钮
+      loose: [
+        makeStrmProfile({
+          profile_id: 'p9',
+          name: '订阅单独建的生成配置',
+          mapping_set_id: null,
+          output_root: '/private/tmp/strm/subscriptions/一个很长很长的输出目录名字',
+        }),
+      ],
+      artifacts: [
+        makeArtifact({
+          artifact_id: 'a1',
+          profile_id: 'p_t1_m1',
+          relative_path: 'A Very Long Movie Title (2021)/A Very Long Movie Title (2021) 2160p.strm',
+        }),
+      ],
+    })
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/strm', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-task="t1"]')).toBeVisible()
+    await expect(page.locator('[data-profile="p9"] [data-action="archive"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    // 窄屏上「其他生成配置」的按钮放在内容下面，不挤在右边
+    const looseMain = await page.locator('[data-profile="p9"] .st-loose-main').boundingBox()
+    const looseActions = await page.locator('[data-profile="p9"] .st-map-actions').boundingBox()
+    expect(looseActions!.y).toBeGreaterThanOrEqual(looseMain!.y + looseMain!.height - 1)
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.locator('[data-task="t1"] [data-action="edit"]').click()
+    await expect(page.locator('[data-test="strm-task-editor"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await expect(page.locator('[data-action="save-task"]')).toBeInViewport()
+
+    await page.goto('/admin/strm/artifacts', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-artifact="a1"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.goto('/admin/strm/settings', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-section="playback"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+  })
+})

@@ -3,6 +3,7 @@ import {
   hotlistPages,
   shellGroup,
   shellModules,
+  strmPages,
   subscriptionPages,
   taskCenterPages,
   topTabs,
@@ -45,6 +46,19 @@ describe('订阅（原生订阅可用时）', () => {
   it('媒体组第一个是「订阅」，详情页也算它', () => {
     const media = shellModules(true, 'media', true)
     expect(labels(media)).toEqual(['订阅', '榜单', '重复清理', '入库监控'])
+    // STRM 可用时排在订阅后面（设计第 5 节：订阅、整理、STRM、榜单…）
+    expect(labels(shellModules(true, 'media', true, true))).toEqual([
+      '订阅',
+      'STRM',
+      '榜单',
+      '重复清理',
+      '入库监控',
+    ])
+    expect(active(shellModules(true, 'media', false, true), '/admin/strm/settings')).toEqual([
+      'STRM',
+    ])
+    expect(active(topTabs(true, true), '/admin/strm/artifacts')).toEqual(['媒体'])
+    expect(shellGroup('/admin/strm')).toBe('media')
     expect(active(media, '/admin/subscriptions/sub_1')).toEqual(['订阅'])
     expect(labels(shellModules(true, 'media'))).toEqual(['榜单', '重复清理', '入库监控'])
     expect(labels(shellModules(true, 'tasks', true))).toEqual(['任务中心', '秒传'])
@@ -108,6 +122,17 @@ describe('subscriptionPages', () => {
     expect(active(pages, '/admin/subscriptions/settings')).toEqual(['设置'])
     expect(active(pages, '/admin/subscriptions/smart-dirs')).toEqual(['智能目录'])
     expect(active(pages, '/admin/subscriptions/sub_1')).toEqual([])
+  })
+})
+
+describe('strmPages', () => {
+  it('STRM 分任务、产物、分享播放、设置，各自只匹配自己', () => {
+    const pages = strmPages()
+    expect(labels(pages)).toEqual(['任务', '产物', '分享播放', '设置'])
+    expect(active(pages, '/admin/strm')).toEqual(['任务'])
+    expect(active(pages, '/admin/strm/artifacts')).toEqual(['产物'])
+    expect(active(pages, '/admin/strm/share-playback')).toEqual(['分享播放'])
+    expect(active(pages, '/admin/strm/settings')).toEqual(['设置'])
   })
 })
 

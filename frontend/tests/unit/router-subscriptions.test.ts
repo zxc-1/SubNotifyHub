@@ -25,3 +25,24 @@ describe('订阅的路由', () => {
     expect(page.meta).toMatchObject({ title: 'TMDB 智能目录', group: 'media' })
   })
 })
+
+describe('STRM 的路由', () => {
+  it('四个子页各有一页，都算媒体组', () => {
+    expect(
+      [
+        '/admin/strm',
+        '/admin/strm/artifacts',
+        '/admin/strm/share-playback',
+        '/admin/strm/settings',
+      ].map((path) => {
+        const r = router.resolve(path)
+        return [r.name, r.meta.title, r.meta.group]
+      }),
+    ).toEqual([
+      ['strm', 'STRM', 'media'],
+      ['strm-artifacts', 'STRM 产物', 'media'],
+      ['strm-share-playback', '分享播放', 'media'],
+      ['strm-settings', 'STRM 设置', 'media'],
+    ])
+  })
+})

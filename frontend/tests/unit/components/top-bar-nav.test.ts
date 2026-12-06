@@ -131,6 +131,35 @@ describe('TopBar · 主导航', () => {
     expect(unregister).toHaveBeenCalledTimes(2)
   })
 
+  it('STRM 可用时命令面板多四个 STRM 子页的入口；不可用时没有', async () => {
+    capabilities.mockResolvedValue({
+      enabled: true,
+      subscription_backend: 'native',
+      features: { strm: { available: true, reason: null, actions: [] } },
+    })
+    const wrapper = await mountTopBar()
+    const commands = ['go-strm', 'go-strm-artifacts', 'go-strm-share', 'go-strm-settings']
+    expect(registered.map((c) => c.id)).toEqual(expect.arrayContaining(commands))
+    for (const id of commands) registered.find((c) => c.id === id)?.action()
+    expect(push.mock.calls.map(([to]) => to)).toEqual([
+      '/admin/strm',
+      '/admin/strm/artifacts',
+      '/admin/strm/share-playback',
+      '/admin/strm/settings',
+    ])
+    wrapper.unmount()
+    registered.length = 0
+    setActivePinia(createPinia())
+    capabilities.mockResolvedValue({
+      enabled: true,
+      subscription_backend: 'native',
+      features: { strm: { available: false, reason: 'PATH_OUTSIDE_ALLOWED_ROOT', actions: [] } },
+    })
+    const off = await mountTopBar()
+    expect(registered.some((c) => c.id.startsWith('go-strm'))).toBe(false)
+    off.unmount()
+  })
+
   it('订阅仍由 MediaHelp 管理时只给三个打开的入口；没有原生订阅时都不给、「媒体」进重复清理', async () => {
     capabilities.mockResolvedValue({
       enabled: true,

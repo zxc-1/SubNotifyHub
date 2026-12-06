@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError, NetworkError, TimeoutError, parseErrorResponse } from '@/api/errors'
-import { describeMediaError } from '@/api/media/errors'
+import { codeTitle, describeMediaError } from '@/api/media/errors'
 import { WriteOutcomeUnknownError, createIntent } from '@/api/media/request'
 
 function apiError(status: number, code: string, details: unknown = {}, message = '服务端消息') {
@@ -93,6 +93,12 @@ describe('describeMediaError', () => {
     ]) {
       expect(describeMediaError(apiError(409, code)).action).toBe('show_evidence')
     }
+  })
+
+  it('后台任务记下的失败码有中文说法（STRM 的上次结果、运行记录用）', () => {
+    expect(codeTitle('TASK_TIMEOUT')).toBe('运行超时')
+    expect(codeTitle('STRM_MAPPING_FAILED')).toBe('有映射没生成成功')
+    expect(codeTitle('STRM_MAPPING_PENDING')).toBe('有映射在等人处理')
   })
 
   it('后端或功能不可用归为 unavailable', () => {
