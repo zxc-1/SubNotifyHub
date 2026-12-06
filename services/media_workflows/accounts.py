@@ -196,6 +196,9 @@ class AccountDrives:
     async def life_list(self, binding_id, payload):
         return await self._invoke(binding_id, "life_list", payload)
 
+    async def life_behavior_detail(self, binding_id, payload):
+        return await self._invoke(binding_id, "life_behavior_detail", payload)
+
     async def mkdir(self, binding_id, parent_id, name, operation_key):
         return await self._invoke(binding_id, "mkdir", parent_id, name, operation_key)
 

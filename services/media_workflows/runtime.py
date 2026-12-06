@@ -310,7 +310,7 @@ class MediaWorkflowsRuntime:
             self.requests,
             self.drive,
             self.strm_tasks,
-            Pan115LifeEvents(getattr(self.drive, "life_list", None)),
+            Pan115LifeEvents(getattr(self.drive, "life_list", None), getattr(self.drive, "life_behavior_detail", None)),
             instance_id=self.backend_instance_id,
         )
         return strm_handlers

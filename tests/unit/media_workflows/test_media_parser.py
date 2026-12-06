@@ -146,3 +146,80 @@ def test_format_evidence_on_either_side_of_resolution_preserves_the_title():
     assert parsed.quality == {"resolution": "1080p", "release_source": "remux", "audio_codec": "dts-hd"}
     title = parse_media_name("Dolby.Atmos.2024.1080p.mkv")
     assert title.title == "Dolby Atmos" and title.quality == {"resolution": "1080p"}
+
+
+@pytest.mark.parametrize(
+    ("name", "parents", "episodes"),
+    [
+        ("仙逆 第02集 4K.mkv", ("仙逆 (2023)", "Season 1"), ((1, 2),)),
+        ("仙逆第十二集.mp4", ("Season 1",), ((1, 12),)),
+        ("仙逆 第01-03集.mkv", ("第1季",), ((1, 1), (1, 2), (1, 3))),
+        ("葬送的芙莉莲 第05话.mkv", ("Season 1",), ((1, 5),)),
+        ("葬送的芙莉蓮 第05話.mkv", ("Season 1",), ((1, 5),)),
+        ("Show.EP03.1080p.WEB-DL.mkv", ("Season 2",), ((2, 3),)),
+        ("Show Ep.03-05 2160p.mkv", ("Season 1",), ((1, 3), (1, 4), (1, 5))),
+        ("Show Episode 7.mkv", ("Season 1",), ((1, 7),)),
+        ("[ANi] Show - 05 [1080P][Baha][WEB-DL][AAC AVC][CHT].mp4", ("Season 1",), ((1, 5),)),
+        ("[Group] Show - 05v2 [1080p].mkv", ("Season 1",), ((1, 5),)),
+        ("[Nekomoe kissaten][Show][05][1080p][JPSC].mp4", ("Season 1",), ((1, 5),)),
+        ("Show【05】.mp4", ("Season 1",), ((1, 5),)),
+        ("Show S2 - 05.mkv", (), ((2, 5),)),
+        ("Show 第二季 第05集.mkv", (), ((2, 5),)),
+        ("[Group] Show Season 3 - 12 [1080p].mkv", (), ((3, 12),)),
+        ("Show 第二季 E05.mkv", (), ((2, 5),)),
+    ],
+)
+def test_episode_markers_other_than_sxxexx_count_with_a_season_from_the_name_or_folder(name, parents, episodes):
+    from services.media_workflows.library.parser import has_unmapped_episode, parse_media_name
+
+    parsed = parse_media_name(name, parents)
+    assert parsed.season_episodes == episodes
+    assert not has_unmapped_episode(name, parsed)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Show - 2024 [1080p].mkv",
+        "Show - 1080p.mkv",
+        "Show - 4K.mkv",
+        "Show - 720 [x264].mkv",
+        "Show - 5.1 Surround.mkv",
+        "Show - 10bit.mkv",
+        "Show - 05.5.mkv",
+        "Show [2024] [1080p].mkv",
+        "Show [720].mkv",
+        "Show [01-12].mkv",
+        "Show EP2024.mkv",
+        "Sleep 03.mkv",
+    ],
+)
+def test_years_resolutions_codecs_and_ranges_are_not_episode_markers(name):
+    from services.media_workflows.library.parser import parse_media_name
+
+    assert parse_media_name(name, ("Season 1",)).season_episodes == ()
+
+
+@pytest.mark.parametrize("name", ["Show - 05 [1080p].mkv", "Show 第02集.mkv", "Show.EP03.mkv", "Show [05].mkv"])
+def test_an_episode_marker_without_any_season_stays_unresolved(name):
+    from services.media_workflows.library.parser import has_unmapped_episode, parse_media_name
+
+    parsed = parse_media_name(name, ("Show (2024)",))
+    assert parsed.season_episodes == () and has_unmapped_episode(name, parsed)
+
+
+@pytest.mark.parametrize(
+    ("name", "title"),
+    [
+        ("[ANi] Show - 05 [1080P].mp4", "Show"),
+        ("[Nekomoe kissaten][Show][05][1080p].mp4", "Show"),
+        ("[字幕组] 葬送的芙莉莲 第05话.mkv", "葬送的芙莉莲"),
+        ("【合集】仙逆 第02集 4K.mkv", "仙逆"),
+        ("[Show] S01E01.mkv", "Show"),
+        ("Show 第二季 第05集.mkv", "Show"),
+    ],
+)
+def test_release_groups_before_the_title_and_episode_markers_stay_out_of_the_title(name, title):
+    from services.media_workflows.library.parser import parse_media_name
+
+    assert parse_media_name(name, ("Season 1",)).title == title

@@ -173,6 +173,85 @@ async def test_115_life_event_source_uses_bound_cursor_and_rejects_malformed_row
         await Pan115LifeEvents(bad_wire)("bound", (20, 7))
 
 
+async def test_115_life_events_are_read_by_event_name_and_truncated_groups_are_completed(monkeypatch):
+    from integrations.media_workflows import life_events
+    from integrations.media_workflows.life_events import LifeEvent, Pan115LifeEvents
+
+    monkeypatch.setattr(life_events, "time", lambda: 30.5)
+    details = []
+
+    def row(event_id, seconds, file_id=None, parent_id=None):
+        return {"id": str(event_id), "update_time": str(seconds), "file_id": file_id, "parent_id": parent_id}
+
+    async def life_list(binding_id, payload):
+        assert payload["end_time"] == 30
+        groups = [
+            # A login or other entry without items is not a file operation.
+            {"behavior_type": "account_security", "update_time": 29},
+            {"behavior_type": "publish_record", "date": "2026-12-06", "total": 1, "items": [row(14, 28)]},
+            {"behavior_type": "move_file", "date": "2026-12-06", "total": 1, "items": [row(9, 21, "31", "6")]},
+            # 115 lists only the first items of a large group; the rest are read from the behavior detail.
+            {"behavior_type": "receive_files", "date": "2026-12-06", "total": 4, "items": [row(10, 22, "41", "7")]},
+            {"behavior_type": "browse_video", "date": "2026-12-06", "total": 1, "items": [row(11, 23, "51")]},
+        ]
+        return {"data": {"count": len(groups), "list": groups}}
+
+    async def behavior_detail(binding_id, payload):
+        details.append((binding_id, dict(payload)))
+        pages = {
+            0: [row(15, 31, "44", "7"), row(13, 22, "43", "7"), row(12, 22, "42", "7")],
+            3: [row(10, 22, "41", "7"), row(5, 19, "40", "7"), row(4, 18, "39", "7")],
+        }
+        return {"data": {"list": pages[payload["offset"]], "next_page": 1}}
+
+    events = await Pan115LifeEvents(life_list, behavior_detail, detail_page_size=3)("bound", (20, 7))
+    assert events == [
+        LifeEvent(21, 9, 6, "31", "6"),
+        LifeEvent(22, 10, 14, "41", "7"),
+        LifeEvent(22, 12, 14, "42", "7"),
+        LifeEvent(22, 13, 14, "43", "7"),
+        LifeEvent(23, 11, 8, None, None),
+    ]
+    # Detail pages stop at the first event older than the cursor; one newer than this poll is left to the next poll.
+    assert details == [
+        ("bound", {"type": "receive_files", "date": "2026-12-06", "limit": 3, "offset": 0}),
+        ("bound", {"type": "receive_files", "date": "2026-12-06", "limit": 3, "offset": 3}),
+    ]
+
+
+async def test_life_monitor_queues_files_that_115_lists_only_in_the_behavior_detail(tmp_path):
+    path = tmp_path / "media.db"
+    await apply_migrations(path)
+    MediaSecretVault.initialize(path)
+    feed = []
+
+    class DriveWithLifeFeed(FakeDrive):
+        async def life_list(self, binding_id, payload):
+            return {"data": {"count": len(feed), "list": feed}}
+
+        async def life_behavior_detail(self, binding_id, payload):
+            assert (payload["type"], payload["offset"]) == ("move_file", 0)
+            return {"data": {"list": [moved("2", "12"), moved("1", "11")], "next_page": 0}}
+
+    def moved(event_id, file_id):
+        return {"id": event_id, "update_time": seconds, "file_id": file_id, "parent_id": "10"}
+
+    drive = DriveWithLifeFeed()
+    app = build_test_app(path, enabled=True, drive_factory=lambda _: drive, allowed_roots=[tmp_path])
+    async with app.router.lifespan_context(app):
+        runtime = app.state.media_workflows
+        binding = (await runtime.library.confirm_binding(None, "principal", "fixture")).binding_id
+        monitor = runtime.life_monitor
+        now = runtime.jobs.clock()
+        await monitor.configure(CTX, "enable", 1, {"enabled": True, "binding_ids": [binding], "watch_dirs": {binding: ["10"]}})
+        assert await monitor.tick(now) == 0
+        seconds = now // 1000
+        feed[:] = [{"behavior_type": "move_file", "date": "2026-12-06", "total": 2, "items": [moved("1", "11")]}]
+        assert await monitor.tick(now + 20_000) == 0
+        rows = await runtime.db.fetchall("SELECT file_id,behavior_type FROM mw_life_monitor_pending ORDER BY file_id")
+        assert [tuple(row) for row in rows] == [("11", 6), ("12", 6)]
+
+
 async def test_life_monitor_admin_controls(tmp_path):
     path = tmp_path / "monitor.db"
     await apply_migrations(path)

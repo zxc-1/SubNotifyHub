@@ -32,6 +32,24 @@ async def test_life_events_use_the_verified_account_client(drive_env):
     assert calls == [({"show_type": 0, "start_time": 1, "end_time": 2}, True)]
 
 
+@pytest.mark.asyncio
+async def test_life_behavior_detail_uses_the_verified_account_client(drive_env):
+    drive, binding, client, library = drive_env
+    calls = []
+
+    async def life_behavior_detail(payload, *, async_):
+        calls.append((payload, async_))
+        return {"state": True, "data": {"list": [], "next_page": 0}}
+
+    client.life_behavior_detail = life_behavior_detail
+    from services.media_workflows.accounts import AccountDrives
+
+    payload = {"type": "move_file", "date": "2026-12-06", "limit": 32, "offset": 0}
+    result = await AccountDrives(library, drive).life_behavior_detail(binding, payload)
+    assert result["data"] == {"list": [], "next_page": 0}
+    assert calls == [(payload, True)]
+
+
 @pytest_asyncio.fixture
 async def drive_env(tmp_path):
     from integrations.media_workflows.pan115_drive import Pan115Drive
