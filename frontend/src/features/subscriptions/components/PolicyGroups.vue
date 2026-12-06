@@ -1,19 +1,19 @@
 <script setup lang="ts">
 // features/subscriptions/components/PolicyGroups.vue —— 订阅策略的各分组（设计 6.2 第 3 步）
 // 质量、文件、搜索来源、搜索关键词、秒传、验链、剩余空间、完成后。每组「跟随默认 / 自定义」，
-// 来源多一个「不搜索」，秒传是「开 / 关」。后缀：null 是不限格式，「全选」回到不限，「清空」是空表（什么都不收）。
+// 来源多一个「不搜索」，秒传是「开 / 关」。文件格式和大小的控件在 FileFilterFields（订阅设置也用）。
 import { computed } from 'vue'
 import ByteSize from '@/features/media/components/ByteSize.vue'
 import OrderedToggleList from '@/features/media/components/OrderedToggleList.vue'
 import type { SubscriptionPolicy } from '@/types/media'
 import {
-  COMMON_EXTENSIONS,
   defaultSummary,
   type DraftErrors,
   type FormDraft,
   type PolicyGroup,
   type SourceOption,
 } from '../subscriptionForm'
+import FileFilterFields from './FileFilterFields.vue'
 import PolicyGroupCard from './PolicyGroupCard.vue'
 import QualityPolicy from './QualityPolicy.vue'
 
@@ -39,24 +39,7 @@ function update(patch: Partial<FormDraft>): void {
   emit('update:modelValue', { ...props.modelValue, ...patch })
 }
 
-// ---- 文件 ----
-const allExtensions = computed(() => {
-  const listed = d.value.files.extensions ?? []
-  return [...props.extensions, ...listed.filter((e) => !props.extensions.includes(e))]
-})
-const common = computed(() => COMMON_EXTENSIONS.filter((e) => props.extensions.includes(e)))
-
-function extensionOn(ext: string): boolean {
-  const list = d.value.files.extensions
-  return list === null || list.includes(ext)
-}
-
-function toggleExtension(ext: string): void {
-  const current = d.value.files.extensions ?? [...allExtensions.value]
-  const next = current.includes(ext) ? current.filter((e) => e !== ext) : [...current, ext]
-  setFiles({ extensions: next })
-}
-
+// ---- 文件（格式和大小的控件在 FileFilterFields） ----
 function setFiles(patch: Partial<FormDraft['files']>): void {
   update({ files: { ...d.value.files, ...patch } })
 }
@@ -115,72 +98,12 @@ function setValidation(
       :disabled="disabled"
       @mode="setFiles({ mode: $event })"
     >
-      <div class="pg-row">
-        <span class="pg-label">格式</span>
-        <button
-          type="button"
-          class="m-btn m-btn-sm m-btn-ghost"
-          data-test="ext-all"
-          :disabled="disabled"
-          @click="setFiles({ extensions: null })"
-        >
-          不限
-        </button>
-        <button
-          type="button"
-          class="m-btn m-btn-sm m-btn-ghost"
-          data-test="ext-common"
-          :disabled="disabled"
-          @click="setFiles({ extensions: [...common] })"
-        >
-          常用
-        </button>
-        <button
-          type="button"
-          class="m-btn m-btn-sm m-btn-ghost"
-          data-test="ext-none"
-          :disabled="disabled"
-          @click="setFiles({ extensions: [] })"
-        >
-          清空
-        </button>
-      </div>
-      <div class="pg-chips" role="group" aria-label="收哪些格式">
-        <button
-          v-for="ext in allExtensions"
-          :key="ext"
-          type="button"
-          class="pg-chip"
-          :class="{ 'is-on': extensionOn(ext) }"
-          :aria-pressed="extensionOn(ext)"
-          :data-ext="ext"
-          :disabled="disabled"
-          @click="toggleExtension(ext)"
-        >
-          {{ ext }}
-        </button>
-      </div>
-      <p v-if="d.files.extensions === null" class="pg-note">不限格式：所有视频格式都收。</p>
-      <p v-else-if="d.files.extensions.length === 0" class="pg-note is-warn">
-        一种格式都没选，什么文件都不会收。
-      </p>
-      <div class="pg-row">
-        <span class="pg-label">大小</span>
-        <ByteSize
-          :model-value="d.files.min_bytes"
-          label="最小文件"
-          :disabled="disabled"
-          @update:model-value="setFiles({ min_bytes: $event })"
-        />
-        <span class="pg-dash">到</span>
-        <ByteSize
-          :model-value="d.files.max_bytes"
-          label="最大文件"
-          :disabled="disabled"
-          @update:model-value="setFiles({ max_bytes: $event })"
-        />
-        <span class="pg-note">空着是不限</span>
-      </div>
+      <FileFilterFields
+        :model-value="d.files"
+        :extensions="extensions"
+        :disabled="disabled"
+        @update:model-value="setFiles($event)"
+      />
     </PolicyGroupCard>
 
     <PolicyGroupCard
@@ -401,9 +324,6 @@ function setValidation(
   font-size: var(--fs-sm);
   color: var(--m-text-2);
 }
-.pg-dash {
-  color: var(--m-text-3);
-}
 .pg-note {
   margin: 0;
   font-size: var(--fs-xs);
@@ -411,27 +331,6 @@ function setValidation(
 }
 .pg-note.is-warn {
   color: var(--state-warning);
-}
-.pg-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.pg-chip {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--m-line);
-  background: var(--m-fill-1);
-  color: var(--m-text-3);
-  font: inherit;
-  font-size: var(--fs-xs);
-  cursor: pointer;
-}
-.pg-chip.is-on {
-  color: var(--m-text);
-  border-color: color-mix(in srgb, var(--accent) 50%, var(--m-line));
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .pg-num {
   display: inline-flex;
