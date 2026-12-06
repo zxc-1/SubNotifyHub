@@ -43,6 +43,7 @@ vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
 
 const { default: StrmTasks } = await import('@/features/strm/components/StrmTasks.vue')
 const { default: StrmTaskEditor } = await import('@/features/strm/components/StrmTaskEditor.vue')
+const { default: JobDrawer } = await import('@/features/tasks/components/JobDrawer.vue')
 
 const TASK = makeStrmTask({
   task_id: 't1',
@@ -174,16 +175,28 @@ describe('STRM 任务列表', () => {
     expect(w.find('[data-test="no-tasks"]').exists()).toBe(true)
   })
 
-  it('立即运行：开着的映射跑全量；已有一轮在跑时说明已关联', async () => {
-    api.send.mockResolvedValueOnce(receipt(false))
+  it('立即运行：开着的映射跑全量；回执只说进了队列，带「查看任务」；已有一轮时说已关联', async () => {
+    api.send.mockResolvedValueOnce(receipt()).mockResolvedValueOnce(receipt(false))
     const w = await mountIt()
     await row(w).find('[data-action="run"]').trigger('click')
     await flushPromises()
     expect(sentBodies()).toEqual([
       ['POST', '/api/media/strm-tasks/t1/runs', { expected_revision: 3 }],
     ])
-    expect(toast.success).toHaveBeenCalledWith('「115 电影」已经有一轮在跑，已关联到那一轮')
+    // 202 只是受理：不说「开始运行」（调度暂停时会一直排着）
+    const [message, opts] = toast.success.mock.calls[0]
+    expect(message).toBe('运行「115 电影」：已受理，进了队列')
+    expect(opts.action.label).toBe('查看任务')
+    opts.action.onClick()
+    await flushPromises()
+    expect(w.findComponent(JobDrawer).props('jobId')).toBe('job_1')
     expect(api.task).toHaveBeenCalledWith('t1')
+    await row(w).find('[data-action="run"]').trigger('click')
+    await flushPromises()
+    expect(toast.info).toHaveBeenLastCalledWith(
+      '运行「115 电影」：已有任务在跑，已关联到它',
+      expect.objectContaining({ action: expect.objectContaining({ label: '查看任务' }) }),
+    )
   })
 
   it('映射单独跑全量、修复：用这条映射的 profile 和它的版本', async () => {
@@ -196,6 +209,10 @@ describe('STRM 任务列表', () => {
     expect(sentBodies()).toEqual([
       ['POST', '/api/media/strm-profiles/p1/runs', { expected_revision: 5, mode: 'full' }],
       ['POST', '/api/media/strm-profiles/p1/runs', { expected_revision: 5, mode: 'repair' }],
+    ])
+    expect(toast.success.mock.calls.map(([m, o]) => [m, o?.action?.label])).toEqual([
+      ['全量生成「115 电影 · 映射 1」：已受理，进了队列', '查看任务'],
+      ['修复「115 电影 · 映射 1」：已受理，进了队列', '查看任务'],
     ])
   })
 
@@ -552,6 +569,10 @@ describe('STRM 任务列表', () => {
       expect(sentBodies()).toEqual([
         ['POST', '/api/media/strm-profiles/p9/runs', { expected_revision: 2, mode: 'full' }],
         ['POST', '/api/media/strm-profiles/p8/runs', { expected_revision: 1, mode: 'repair' }],
+      ])
+      expect(toast.success.mock.calls.map(([m]) => m)).toEqual([
+        '全量生成「订阅 STRM」：已受理，进了队列',
+        '修复「旧任务」：已受理，进了队列',
       ])
     })
 

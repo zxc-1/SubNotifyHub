@@ -3,7 +3,7 @@
 // 列最近接收（分享 STRM 播放时转存到自己网盘的文件），可以按账号筛；每行能撤销 / 重签它的播放授权；
 // 「立即清理」删掉过期的转存。签发新的分享播放授权要先做分享分析，在整理页（P3）。
 // 分享播放不可用（features.share_playback）时写原因：重签用不了，撤销照样能点（只是作废链接）。
-import { computed, onMounted, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorCard from '@/components/ErrorCard.vue'
 import Icon from '@/components/Icon.vue'
@@ -13,13 +13,21 @@ import { codeTitle } from '@/api/media/errors'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import LoadMore from '@/features/media/components/LoadMore.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
+import JobDrawer from '@/features/tasks/components/JobDrawer.vue'
 import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import { formatBytes, formatDateTime } from '@/utils/format'
 import { copyState } from '../strmView'
 import { useStrmSharePlayback } from '../useStrmSharePlayback'
 
 const caps = useMediaCapabilities()
-const store = useStrmSharePlayback()
+const now = ref(Date.now())
+const openJob = ref<string | null>(null)
+/** 回执提示上的「查看任务」 */
+function showJob(id: string): void {
+  now.value = Date.now()
+  openJob.value = id
+}
+const store = useStrmSharePlayback({ openJob: showJob })
 const { account, accounts, items, cursor, loading, loadingMore, loadError, busy, pending } = store
 
 onMounted(() => {
@@ -147,6 +155,7 @@ const shareReason = computed(() => {
         @more="store.more()"
       />
     </template>
+    <JobDrawer :job-id="openJob" :now="now" @close="openJob = null" />
   </section>
 </template>
 

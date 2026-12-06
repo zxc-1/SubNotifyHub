@@ -11,9 +11,10 @@ import { describeMediaError, type MediaErrorView } from '@/api/media/errors'
 import { forgetPending, WriteOutcomeUnknownError, type WriteIntent } from '@/api/media/request'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
+import { toastReceipt } from '@/features/media/receipt'
 import type { CloudAccountView, ReceiptView, SharePlaybackCopy } from '@/types/media'
 import { useStrmApi, type ReceivesQuery } from './api'
-import { errorText } from './useStrmTasks'
+import { errorText, type StrmActionOptions } from './useStrmTasks'
 
 const PAGE = 50
 
@@ -28,7 +29,7 @@ const ERRORS: Record<string, string> = {
   CREDENTIAL_UNAVAILABLE: '这个网盘账号现在用不了：先到「配置 → 网盘」重新核验',
 }
 
-export function useStrmSharePlayback() {
+export function useStrmSharePlayback(options: StrmActionOptions = {}) {
   const api = useStrmApi()
   const dirs = useMediaDirectoriesApi()
   const toast = useToast()
@@ -172,9 +173,7 @@ export function useStrmSharePlayback() {
     })
     if (!ok) return
     await act('cleanup', api.cleanupIntent(), (receipt: ReceiptView) => {
-      toast.success(
-        receipt.created ? '已开始清理：过期的转存文件会在后台删掉' : '已经有一轮清理在跑',
-      )
+      toastReceipt(toast, '立即清理', 'run', receipt, options.openJob)
     })
   }
 

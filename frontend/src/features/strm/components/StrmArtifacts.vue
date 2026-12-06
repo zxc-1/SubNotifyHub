@@ -2,7 +2,7 @@
 // features/strm/components/StrmArtifacts.vue —— STRM 产物（设计 6.3「产物」）
 // 按生成配置和状态筛（地址里带 ?profile=&state=，任务页的「产物 N」链到这里），游标分页、滚到底接着读。
 // 每行：相对路径、状态、播放授权、生成时间、哪个配置；可以换播放授权（旧链接作废，后台重写文件）。
-import { onMounted, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorCard from '@/components/ErrorCard.vue'
@@ -11,6 +11,7 @@ import LoadingCard from '@/components/LoadingCard.vue'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import LoadMore from '@/features/media/components/LoadMore.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
+import JobDrawer from '@/features/tasks/components/JobDrawer.vue'
 import type { StrmArtifactView } from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 import { ARTIFACT_STATES, artifactState } from '../strmView'
@@ -19,10 +20,17 @@ import { ROTATABLE, useStrmArtifacts } from '../useStrmArtifacts'
 const route = useRoute()
 const router = useRouter()
 const one = (value: unknown) => (typeof value === 'string' ? value : '')
-const store = useStrmArtifacts({
-  profile_id: one(route.query.profile),
-  state: one(route.query.state),
-})
+const now = ref(Date.now())
+const openJob = ref<string | null>(null)
+/** 回执提示上的「查看任务」 */
+function showJob(id: string): void {
+  now.value = Date.now()
+  openJob.value = id
+}
+const store = useStrmArtifacts(
+  { profile_id: one(route.query.profile), state: one(route.query.state) },
+  { openJob: showJob },
+)
 const { filter, items, total, cursor, loading, loadingMore, loadError, busy, pending } = store
 const { profileOptions, filtered, profileLabel } = store
 
@@ -149,6 +157,7 @@ const canRotate = (a: StrmArtifactView) => ROTATABLE.includes(a.state)
         @more="store.more()"
       />
     </template>
+    <JobDrawer :job-id="openJob" :now="now" @close="openJob = null" />
   </section>
 </template>
 

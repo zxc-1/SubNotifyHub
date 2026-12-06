@@ -10,6 +10,7 @@ import { describeMediaError, type MediaErrorView } from '@/api/media/errors'
 import { forgetPending, WriteOutcomeUnknownError, type WriteIntent } from '@/api/media/request'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
+import { toastReceipt } from '@/features/media/receipt'
 import type {
   ReceiptView,
   StrmArtifactState,
@@ -19,7 +20,7 @@ import type {
 } from '@/types/media'
 import { useStrmApi, type ArtifactsQuery } from './api'
 import { looseProfiles, taskRows } from './strmView'
-import { errorText } from './useStrmTasks'
+import { errorText, type StrmActionOptions } from './useStrmTasks'
 
 const PAGE = 50
 const PROFILE_PAGES = 20
@@ -48,7 +49,7 @@ const ROTATE_MESSAGES: Record<string, string> = {
   INVALID_STATE: '这个文件现在不能换授权：只有已生成或文件不见了的能换',
 }
 
-export function useStrmArtifacts(initial: ArtifactFilter) {
+export function useStrmArtifacts(initial: ArtifactFilter, options: StrmActionOptions = {}) {
   const api = useStrmApi()
   const toast = useToast()
   const { confirm } = useConfirm()
@@ -176,9 +177,10 @@ export function useStrmArtifacts(initial: ArtifactFilter) {
     const id = artifact.artifact_id
     busy[id] = true
     try {
-      await api.send(intent)
+      const receipt = await api.send(intent)
       pending.value = null
-      toast.success('已开始换授权：后台重写完文件后生效')
+      // 202 只是受理：重写文件的修复排进了队列（确认框里已经说了旧链接马上作废）
+      toastReceipt(toast, '换授权', 'run', receipt, options.openJob)
       await reloadItem(id)
     } catch (err) {
       if (err instanceof WriteOutcomeUnknownError) {

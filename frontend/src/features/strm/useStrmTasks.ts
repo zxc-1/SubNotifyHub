@@ -13,6 +13,7 @@ import { forgetPending, WriteOutcomeUnknownError, type WriteIntent } from '@/api
 import { useMediaSystemApi } from '@/api/media/system'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
+import { toastReceipt } from '@/features/media/receipt'
 import type {
   CloudAccountView,
   StrmProfileView,
@@ -63,7 +64,18 @@ const SAVE_MESSAGES: Record<string, string> = {
     '输出目录不在允许的范围内：要放在服务器 MEDIA_STRM_ALLOWED_ROOTS 设置的目录下',
   CREDENTIAL_UNAVAILABLE: '这个网盘账号现在用不了：先到「配置 → 网盘」重新核验',
 }
-export function useStrmTasks() {
+const RUN_LABELS: Record<StrmRunMode, string> = {
+  full: '全量生成',
+  repair: '修复',
+  incremental: '增量生成',
+}
+
+export interface StrmActionOptions {
+  /** 回执提示上的「查看任务」打开这个作业；不传就不带按钮 */
+  openJob?: (jobId: string) => void
+}
+
+export function useStrmTasks(options: StrmActionOptions = {}) {
   const api = useStrmApi()
   const dirs = useMediaDirectoriesApi()
   const system = useMediaSystemApi()
@@ -196,11 +208,8 @@ export function useStrmTasks() {
 
   function runTask(task: StrmTaskView): Promise<boolean> {
     return act(task.task_id, api.runTaskIntent(task, task.name), (receipt) => {
-      toast.success(
-        receipt.created
-          ? `「${task.name}」开始运行`
-          : `「${task.name}」已经有一轮在跑，已关联到那一轮`,
-      )
+      // 202 只是受理（设计 4.3）：说进了队列，不说开始运行；调度暂停时会一直排着
+      toastReceipt(toast, `运行「${task.name}」`, 'run', receipt, options.openJob)
       void api.task(task.task_id).then(replaceTask, () => undefined)
     })
   }
@@ -211,7 +220,7 @@ export function useStrmTasks() {
     title: string,
   ): Promise<boolean> {
     return act(profile.profile_id, api.profileRunIntent(profile, mode, title), (receipt) => {
-      toast.success(receipt.created ? `「${title}」开始运行` : `「${title}」已经有一轮在跑`)
+      toastReceipt(toast, `${RUN_LABELS[mode]}「${title}」`, 'run', receipt, options.openJob)
     })
   }
 

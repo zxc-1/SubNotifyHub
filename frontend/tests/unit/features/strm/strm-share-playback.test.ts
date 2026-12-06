@@ -41,6 +41,7 @@ const useFakeCaps = defineStore('caps-strm-share-test', () => ({
 vi.mock('@/stores/mediaCapabilities', () => ({ useMediaCapabilities: () => useFakeCaps() }))
 
 const { default: SharePlayback } = await import('@/features/strm/components/StrmSharePlayback.vue')
+const { default: JobDrawer } = await import('@/features/tasks/components/JobDrawer.vue')
 
 const A115 = makeCloudAccount({ binding_id: 'b115' })
 const QUARK = makeCloudAccount({ binding_id: 'bq', provider_id: 'quark', name: '夸克' })
@@ -64,7 +65,7 @@ const receipt = (created = true) => ({ job_id: 'j', state: 'queued', revision: 1
 
 let wrapper: VueWrapper | null = null
 async function mountIt() {
-  wrapper = mount(SharePlayback)
+  wrapper = mount(SharePlayback, { global: { stubs: { JobDrawer: true } } })
   await flushPromises()
   return wrapper
 }
@@ -176,10 +177,17 @@ describe('STRM 分享播放', () => {
     await flushPromises()
     expect(confirm.mock.calls[0][0].message).toContain('保留天数')
     expect(sent()).toEqual([['POST', '/api/media/share-playback/cleanup']])
-    expect(toast.success).toHaveBeenLastCalledWith('已开始清理：过期的转存文件会在后台删掉')
+    const [message, opts] = toast.success.mock.calls[0]
+    expect(message).toBe('立即清理：已受理，进了队列')
+    opts.action.onClick()
+    await flushPromises()
+    expect(w.findComponent(JobDrawer).props('jobId')).toBe('j')
     await w.find('[data-action="cleanup"]').trigger('click')
     await flushPromises()
-    expect(toast.success).toHaveBeenLastCalledWith('已经有一轮清理在跑')
+    expect(toast.info).toHaveBeenLastCalledWith(
+      '立即清理：已有任务在跑，已关联到它',
+      expect.objectContaining({ action: expect.objectContaining({ label: '查看任务' }) }),
+    )
   })
 
   it('分享播放不可用：写原因，重签点不了，撤销还能点', async () => {

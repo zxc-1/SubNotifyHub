@@ -28,11 +28,17 @@ import StrmTaskEditor from './StrmTaskEditor.vue'
 
 const api = useStrmApi()
 const toast = useToast()
-const store = useStrmTasks()
+const now = ref(Date.now())
+const openJob = ref<string | null>(null)
+/** 回执提示上的「查看任务」 */
+function showJob(id: string): void {
+  now.value = Date.now()
+  openJob.value = id
+}
+const store = useStrmTasks({ openJob: showJob })
 const { loading, loadError, accounts, defaults, counts, busy, pending, rows, loose } = store
 onMounted(() => void store.load())
 
-const now = ref(Date.now())
 const accountOf = (id: string) => accounts.value.find((a) => a.binding_id === id)
 const accountText = (id: string) => bindingLabel(id, accounts.value)
 const countText = (profile: StrmProfileView | null) => {
@@ -49,7 +55,6 @@ const artifactsLink = (profile: StrmProfileView) => ({
 // ---- 运行记录 ----
 const historyOf = ref<StrmTaskView | null>(null)
 const historyKey = ref(0)
-const openJob = ref<string | null>(null)
 const fetchHistory = computed(() => {
   const id = historyOf.value?.task_id ?? ''
   return (cursor: string | null, signal?: AbortSignal) =>

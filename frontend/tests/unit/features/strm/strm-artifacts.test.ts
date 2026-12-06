@@ -31,6 +31,7 @@ const confirm = vi.fn()
 vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
 
 const { default: StrmArtifacts } = await import('@/features/strm/components/StrmArtifacts.vue')
+const { default: JobDrawer } = await import('@/features/tasks/components/JobDrawer.vue')
 
 const TASK = makeStrmTask({
   task_id: 't1',
@@ -79,7 +80,7 @@ async function mountAt(url = '/admin/strm/artifacts') {
     routes: [{ path: '/admin/strm/artifacts', component: Stub }],
   })
   await router.push(url)
-  wrapper = mount(StrmArtifacts, { global: { plugins: [router] } })
+  wrapper = mount(StrmArtifacts, { global: { plugins: [router], stubs: { JobDrawer: true } } })
   await flushPromises()
   return wrapper
 }
@@ -204,7 +205,12 @@ describe('STRM 产物', () => {
     expect(api.send.mock.calls.map(([i]) => [i.method, i.path, i.body])).toEqual([
       ['POST', '/api/media/artifacts/a1/playback-grants/rotate', { expected_revision: 2 }],
     ])
-    expect(toast.success).toHaveBeenCalledWith('已开始换授权：后台重写完文件后生效')
+    // 202 只是受理：修复排进了队列，带「查看任务」
+    const [message, opts] = toast.success.mock.calls[0]
+    expect(message).toBe('换授权：已受理，进了队列')
+    opts.action.onClick()
+    await flushPromises()
+    expect(w.findComponent(JobDrawer).props('jobId')).toBe('job_1')
     expect(api.artifact).toHaveBeenCalledWith('a1')
     expect(row(w, 'a1').text()).toContain('文件不见了')
   })
