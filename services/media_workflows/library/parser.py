@@ -18,6 +18,18 @@ _CROSS_SEASON_RANGE = re.compile(rf"{_SEASON_EPISODE}\s*[-~]\s*{_SEASON_EPISODE}
 _CHINESE_DIGITS = "零一二三四五六七八九"
 _CHINESE_SEASON = rf"[{_CHINESE_DIGITS[1:]}]?十[{_CHINESE_DIGITS[1:]}]?|[{_CHINESE_DIGITS}]"
 _SEASON = re.compile(rf"(?:(?:season[\s._-]*|s)(\d{{1,3}})|第\s*(\d{{1,3}}|{_CHINESE_SEASON})\s*季)", re.I)
+# A season stated in a file name apart from its episode marker, such as "S2 - 05" or "第二季 第05集".
+_NAMED_SEASON = re.compile(rf"(?<![a-z0-9])(?:season[\s._-]*|s)(\d{{1,3}})(?![a-z0-9])|第\s*(\d{{1,3}}|{_CHINESE_SEASON})\s*季", re.I)
+# Episode markers other than SxxExx, in order of preference; like a bare E05, each needs a season from the name or a folder.
+_MARKED_EPISODES = (
+    re.compile(rf"第\s*(\d{{1,4}}|{_CHINESE_SEASON})(?:\s*[-~]\s*(\d{{1,4}}|{_CHINESE_SEASON}))?\s*[集话話]"),
+    re.compile(r"(?<![a-z0-9])(?:episode|ep)[\s._-]*(\d{1,4})(?:[\s._]*[-~][\s._]*(?:ep[\s._-]*)?(\d{1,4}))?(?:v\d)?(?![a-z0-9])", re.I),
+    re.compile(r"(?<=\s)-\s*(\d{1,4})(?:v\d)?(?=$|[\s\[(（【_]|\.(?!\d))", re.I),
+    re.compile(r"[\[【](\d{1,3})(?:v\d)?[\]】]", re.I),
+)
+# Bare frame heights written without "p" are resolutions, not episode numbers.
+_RESOLUTION_HEIGHTS = frozenset({480, 576, 720})
+_LEADING_GROUP = re.compile(r"^\s*(?:\[[^\]]*\]|【[^】]*】)")
 _DATE = re.compile(r"(?<!\d)(?:19|20)\d{2}[.\-_/]\d{2}[.\-_/]\d{2}(?!\d)")
 _YEAR = re.compile(r"(?<![\da-z])((?:19|20)\d{2})(?![\da-z])", re.I)
 # Some 2K releases distinguish their files by horizontal width and soundtrack.
@@ -107,17 +119,33 @@ def _episode_numbers(parts: str) -> tuple[int, ...]:
     return tuple(result)
 
 
-def _season_number(parent: str) -> int | None:
-    match = _SEASON.fullmatch(unicodedata.normalize("NFKC", parent).strip())
-    if not match:
-        return None
-    number = match[1] or match[2]
+def _numeral(number: str) -> int:
+    """An Arabic or Chinese number below one hundred, such as "12" or "十二"."""
     if number.isdecimal():
         return int(number)
     tens, ten, ones = number.partition("十")
     if ten:
         return 10 * (_CHINESE_DIGITS.index(tens) if tens else 1) + (_CHINESE_DIGITS.index(ones) if ones else 0)
     return _CHINESE_DIGITS.index(number)
+
+
+def _season_number(parent: str) -> int | None:
+    match = _SEASON.fullmatch(unicodedata.normalize("NFKC", parent).strip())
+    return _numeral(match[1] or match[2]) if match else None
+
+
+def _marked_episodes(stem: str) -> tuple[re.Match, tuple[int, ...]] | None:
+    """The first episode marker other than SxxExx and the episodes it names; years and bare resolutions do not count."""
+    for pattern in _MARKED_EPISODES:
+        for match in pattern.finditer(stem):
+            groups = match.groups()
+            first = _numeral(groups[0])
+            last = _numeral(groups[1]) if len(groups) > 1 and groups[1] else first
+            if any(not number or number in _RESOLUTION_HEIGHTS or 1900 <= number <= 2099 for number in (first, last)):
+                continue
+            if first <= last <= first + MAX_EPISODE_RANGE_DELTA:
+                return match, tuple(range(first, last + 1))
+    return None
 
 
 def season_folder_number(name: str) -> int | None:
@@ -130,9 +158,17 @@ def tmdb_tags(text: str) -> tuple[int, ...]:
     return tuple(sorted({int(tag[1]) for tag in _TMDB.finditer(unicodedata.normalize("NFKC", text)) if int(tag[1])}))
 
 
+def _clean_title(value: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[._]+", " ", value)).strip(" []{}()_-.【】")
+
+
 def _title_from(value: str, bounds: list[int]) -> str:
-    title = re.sub(r"[._]+", " ", value[: min(bounds, default=len(value))])
-    return re.sub(r"\s+", " ", title).strip(" []{}()_-.")
+    head = value[: min(bounds, default=len(value))]
+    title = _clean_title(head)
+    # A release group in brackets often comes first, as in "[ANi] Show - 05"; keep the title when only one group is left.
+    while (group := _LEADING_GROUP.match(head)) and (rest := _clean_title(head[group.end() :])):
+        head, title = head[group.end() :], rest
+    return title
 
 
 def _release_year(value: str, marker: re.Match | None, date: re.Match | None, quality_starts: list[int]) -> re.Match | None:
@@ -173,15 +209,18 @@ def parse_media_name(name: str, parent_names: tuple[str, ...] = ()) -> ParsedNam
     parent_season = next((value for parent in reversed(parent_names) if (value := _season_number(parent)) is not None), None)
     ranges = list(_SEASON_EPISODES.finditer(stem))
     loose = _EPISODES.search(stem) if not ranges else None
+    marked = _marked_episodes(stem) if not ranges and not loose else None
+    named = _NAMED_SEASON.search(stem) if not ranges else None
+    season = _numeral(named[1] or named[2]) if named else parent_season
     episodes = {(int(match[1]), number) for match in ranges for number in _episode_numbers(match[2])}
-    if loose and parent_season is not None:
-        episodes.update((parent_season, number) for number in _episode_numbers(loose[1]))
+    if season is not None:
+        episodes.update((season, number) for number in (_episode_numbers(loose[1]) if loose else marked[1] if marked else ()))
     if _CROSS_SEASON_RANGE.search(stem):
         episodes.clear()
     marker = _TMDB.search(stem)
     date = _DATE.search(stem)
     year = _release_year(stem, marker, date, bounds)
-    identity_bounds = [match.start() for match in (*ranges, loose, marker, date, year) if match is not None]
+    identity_bounds = [match.start() for match in (*ranges, loose, marked[0] if marked else None, named, marker, date, year) if match is not None]
     # A title may contain a format name before the identifying year or episode.
     suffix = min(identity_bounds, default=0)
     formats, format_starts = _quality(stem[suffix:], _FORMAT_PATTERNS)
@@ -199,7 +238,7 @@ def parse_media_name(name: str, parent_names: tuple[str, ...] = ()) -> ParsedNam
 
 
 def has_explicit_episode_marker(stem: str) -> bool:
-    return bool(_DATE.search(stem) or _EPISODES.search(stem) or _SEASON_EPISODES.search(stem))
+    return bool(_DATE.search(stem) or _EPISODES.search(stem) or _SEASON_EPISODES.search(stem) or _marked_episodes(stem))
 
 
 def has_unmapped_episode(name: str, parsed: ParsedName) -> bool:

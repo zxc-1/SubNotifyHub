@@ -486,6 +486,11 @@ class Pan115Drive:
             _, client = await self._bound(binding_id)
             return await self._request(client, "life_list", payload)
 
+    async def life_behavior_detail(self, binding_id: str, payload: dict) -> dict:
+        async with self._lock:
+            _, client = await self._bound(binding_id)
+            return await self._request(client, "life_behavior_detail", payload)
+
     async def free_space_bytes(self, binding_id: str) -> int:
         async with self._lock:
             _, client = await self._bound(binding_id)
