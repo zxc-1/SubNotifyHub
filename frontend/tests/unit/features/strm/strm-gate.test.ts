@@ -21,8 +21,9 @@ vi.mock('@/stores/mediaCapabilities', () => ({ useMediaCapabilities: () => useFa
 const { default: StrmGate } = await import('@/features/strm/components/StrmGate.vue')
 
 let wrapper: VueWrapper | null = null
-async function mountGate() {
+async function mountGate(props: Record<string, unknown> = {}) {
   wrapper = mount(StrmGate, {
+    props,
     slots: { default: '<p data-test="content">内容</p>' },
     global: {
       stubs: { MediaShell: true, NativeUnavailable: { template: '<p data-test="native-off" />' } },
@@ -56,6 +57,16 @@ describe('STRM 页的外壳', () => {
     expect(w.find('[data-test="feature-unavailable"]').text()).toContain('密钥环缺失')
     await w.find('[data-test="feature-unavailable"] button').trigger('click')
     expect(refresh).toHaveBeenCalled()
+  })
+
+  it('设置页用的 soft：STRM 不可用时只提示原因，内容照常显示', async () => {
+    Object.assign(strm, { available: false, reason: 'CREDENTIAL_UNAVAILABLE' })
+    const w = await mountGate({ soft: true })
+    expect(w.find('[data-test="content"]').exists()).toBe(true)
+    expect(w.find('[data-test="feature-warning"]').text()).toContain('凭据不可用')
+    Object.assign(strm, { available: true, reason: null })
+    await flushPromises()
+    expect(w.find('[data-test="feature-warning"]').exists()).toBe(false)
   })
 
   it('原生后端不可用、还在检查时各有说明', async () => {

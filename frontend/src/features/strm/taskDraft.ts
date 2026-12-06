@@ -128,7 +128,8 @@ export function addMapping(
   })
 }
 
-function urlProblem(value: string): string | null {
+/** 播放地址的问题（ServiceUrl + StrmProfile.base_url）；没问题是 null。STRM 设置也用 */
+export function baseUrlProblem(value: string): string | null {
   const bad = '要写成 http:// 或 https:// 开头的地址，不能带账号密码、? 后面的参数和 #'
   if (/[\s\u0000-\u001f\u007f]/.test(value)) return '地址里不能有空格'
   let url: URL
@@ -182,7 +183,7 @@ export function validateDraft(draft: TaskDraft, ctx: ValidateContext): DraftErro
 
   const baseUrl = draft.base_url.trim()
   if (baseUrl) {
-    const problem = urlProblem(baseUrl)
+    const problem = baseUrlProblem(baseUrl)
     if (problem) errors.base_url = problem
   } else if (ctx.defaultBaseUrl === '') {
     errors.base_url = 'STRM 设置里没有默认播放地址，这里要填'
