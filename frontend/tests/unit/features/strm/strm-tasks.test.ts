@@ -1,0 +1,258 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { ApiError } from '@/api/errors'
+import { WriteOutcomeUnknownError } from '@/api/media/request'
+import { makeCloudAccount, makeStrmProfile } from '../../../fixtures/media/subscriptions'
+import { makeStrmTask } from '../../../fixtures/media/strm'
+
+const { strmIntents } =
+  await vi.importActual<typeof import('@/features/strm/api')>('@/features/strm/api')
+const api = {
+  ...strmIntents,
+  tasks: vi.fn(),
+  task: vi.fn(),
+  profiles: vi.fn(),
+  artifacts: vi.fn(),
+  history: vi.fn(),
+  send: vi.fn(),
+}
+vi.mock('@/features/strm/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/features/strm/api')>()),
+  useStrmApi: () => api,
+}))
+const dirs = { cloudAccounts: vi.fn() }
+vi.mock('@/api/media/directories', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/media/directories')>()),
+  useMediaDirectoriesApi: () => dirs,
+}))
+const forgetPending = vi.fn()
+vi.mock('@/api/media/request', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/media/request')>()),
+  forgetPending: (key: string) => forgetPending(key),
+}))
+const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), warn: vi.fn() }
+vi.mock('@/composables/useToast', () => ({ useToast: () => toast }))
+const confirm = vi.fn()
+vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
+
+const { default: StrmTasks } = await import('@/features/strm/components/StrmTasks.vue')
+
+const TASK = makeStrmTask({
+  task_id: 't1',
+  name: '115 电影',
+  last_state: 'succeeded',
+  path_mappings: [
+    { mapping_id: 'm1', cloud_root_id: '2345', output_root: '/strm/movies', enabled: true },
+    { mapping_id: 'm2', cloud_root_id: '77', output_root: '/strm/docs', enabled: false },
+    { mapping_id: 'm3', cloud_root_id: '78', output_root: '/strm/kids', enabled: false },
+  ],
+})
+const PROFILE = makeStrmProfile({
+  profile_id: 'p1',
+  name: '115 电影',
+  mapping_set_id: 't1',
+  cloud_root_id: '2345',
+  output_root: '/strm/movies',
+  revision: 5,
+})
+const receipt = (created = true) => ({
+  job_id: 'job_1',
+  state: 'queued',
+  attempt_no: 1,
+  revision: 1,
+  created,
+})
+
+// 抽屉本身另有单测：这里只要它把内容画出来（不传送到 body）
+const DrawerStub = {
+  props: { open: Boolean, title: String },
+  template: `<div v-if="open" data-test="drawer"><h3>{{ title }}</h3><slot /></div>`,
+}
+
+let wrapper: VueWrapper | null = null
+async function mountIt() {
+  wrapper = mount(StrmTasks, {
+    global: { stubs: { JobDrawer: true, StrmTaskEditor: true, Drawer: DrawerStub } },
+  })
+  await flushPromises()
+  return wrapper
+}
+const row = (w: VueWrapper, id = 't1') => w.find(`[data-task="${id}"]`)
+const mapping = (w: VueWrapper, id: string) => row(w).find(`[data-mapping="${id}"]`)
+const sentBodies = () =>
+  api.send.mock.calls.map(([intent]) => [intent.method, intent.path, intent.body])
+describe('STRM 任务列表', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    for (const fn of [
+      api.tasks,
+      api.task,
+      api.profiles,
+      api.artifacts,
+      api.send,
+      dirs.cloudAccounts,
+    ]) {
+      fn.mockReset()
+    }
+    api.tasks.mockResolvedValue({ items: [TASK], next_cursor: null, total: 1 })
+    api.task.mockResolvedValue(TASK)
+    api.profiles.mockResolvedValue({ items: [PROFILE], next_cursor: null, total: 1 })
+    api.artifacts.mockResolvedValue({ items: [], next_cursor: null, total: 1234 })
+    dirs.cloudAccounts.mockResolvedValue([makeCloudAccount({ default_root_id: '2345' })])
+    confirm.mockResolvedValue(true)
+  })
+  afterEach(() => {
+    wrapper?.unmount()
+    wrapper = null
+  })
+
+  it('一个任务一行：账号、定时、上次结果；每条映射写云盘目录 → 输出目录和产物数', async () => {
+    const w = await mountIt()
+    const head = row(w).find('.st-task-head')
+    expect(head.text()).toContain('115 电影')
+    expect(head.text()).toContain('115 · 115 主账号')
+    expect(head.text()).toContain('每 6 小时（Asia/Shanghai）')
+    expect(head.text()).toContain('完成')
+    expect(mapping(w, 'm1').text()).toContain('账号默认目录（ID 2345）')
+    expect(mapping(w, 'm1').text()).toContain('/strm/movies')
+    expect(mapping(w, 'm1').find('[data-test="artifact-count"]').text()).toBe('产物 1,234')
+    expect(api.artifacts).toHaveBeenCalledWith({ profile_id: 'p1', limit: 1 })
+    // 关着的映射没有 profile：不能单独运行
+    expect(
+      mapping(w, 'm2').find('[data-action="incremental"]').attributes('disabled'),
+    ).toBeDefined()
+  })
+
+  it('停用的任务不能立即运行', async () => {
+    api.tasks.mockResolvedValue({
+      items: [{ ...TASK, enabled: false }],
+      next_cursor: null,
+      total: 1,
+    })
+    const w = await mountIt()
+    expect(row(w).find('[data-action="run"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('没有任务时说明，可以新建', async () => {
+    api.tasks.mockResolvedValue({ items: [], next_cursor: null, total: 0 })
+    const w = await mountIt()
+    expect(w.find('[data-test="no-tasks"]').exists()).toBe(true)
+  })
+
+  it('立即运行：开着的映射跑全量；已有一轮在跑时说明已关联', async () => {
+    api.send.mockResolvedValueOnce(receipt(false))
+    const w = await mountIt()
+    await row(w).find('[data-action="run"]').trigger('click')
+    await flushPromises()
+    expect(sentBodies()).toEqual([
+      ['POST', '/api/media/strm-tasks/t1/runs', { expected_revision: 3 }],
+    ])
+    expect(toast.success).toHaveBeenCalledWith('「115 电影」已经有一轮在跑，已关联到那一轮')
+    expect(api.task).toHaveBeenCalledWith('t1')
+  })
+
+  it('映射单独跑增量、修复：用这条映射的 profile 和它的版本', async () => {
+    api.send.mockResolvedValue(receipt())
+    const w = await mountIt()
+    await mapping(w, 'm1').find('[data-action="incremental"]').trigger('click')
+    await flushPromises()
+    await mapping(w, 'm1').find('[data-action="repair"]').trigger('click')
+    await flushPromises()
+    expect(sentBodies()).toEqual([
+      ['POST', '/api/media/strm-profiles/p1/runs', { expected_revision: 5, mode: 'incremental' }],
+      ['POST', '/api/media/strm-profiles/p1/runs', { expected_revision: 5, mode: 'repair' }],
+    ])
+  })
+
+  it('开关：整个任务、单条映射（整张映射表一起提交）', async () => {
+    // 假后端：存下改过的任务，重新读取时给最新的
+    let current = TASK
+    api.tasks.mockImplementation(async () => ({ items: [current], next_cursor: null, total: 1 }))
+    api.send.mockImplementation(async (intent: { body: Record<string, unknown> }) => {
+      const { expected_revision, ...changes } = intent.body
+      current = { ...current, ...changes, revision: (expected_revision as number) + 1 }
+      return current
+    })
+    const w = await mountIt()
+    await mapping(w, 'm2').find('[data-action="toggle-mapping"]').setValue(true)
+    await flushPromises()
+    const [, , body] = sentBodies()[0] as [
+      string,
+      string,
+      { path_mappings: Array<{ enabled: boolean }> },
+    ]
+    // 只动这一条
+    expect(body.path_mappings.map((m) => m.enabled)).toEqual([true, true, false])
+    await row(w).find('[data-action="toggle-task"]').setValue(false)
+    await flushPromises()
+    expect(sentBodies()[1]).toEqual([
+      'PATCH',
+      '/api/media/strm-tasks/t1',
+      { expected_revision: 4, enabled: false },
+    ])
+  })
+
+  it('归档先确认，取消就不发；归档后从列表去掉', async () => {
+    api.send.mockResolvedValueOnce({ ...TASK, archived: true })
+    const w = await mountIt()
+    confirm.mockResolvedValueOnce(false)
+    await row(w).find('[data-action="archive"]').trigger('click')
+    await flushPromises()
+    expect(api.send).not.toHaveBeenCalled()
+    api.tasks.mockResolvedValue({ items: [], next_cursor: null, total: 0 })
+    await row(w).find('[data-action="archive"]').trigger('click')
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm.mock.calls[1][0].message).toContain('已经生成的 STRM 文件不删')
+    expect(sentBodies()).toEqual([
+      ['DELETE', '/api/media/strm-tasks/t1?expected_revision=3', undefined],
+    ])
+    expect(row(w).exists()).toBe(false)
+  })
+
+  it('被别处改过：重新读取并提示再操作一次；运行中不能改', async () => {
+    api.send
+      .mockRejectedValueOnce(new ApiError('版本已变化', 409, 'REVISION_CONFLICT', {}))
+      .mockRejectedValueOnce(
+        new ApiError('请先停止运行中的 STRM 任务', 409, 'JOB_ALREADY_ACTIVE', {}),
+      )
+    const w = await mountIt()
+    await row(w).find('[data-action="toggle-task"]').setValue(false)
+    await flushPromises()
+    expect(api.tasks).toHaveBeenCalledTimes(2)
+    expect(toast.error).toHaveBeenLastCalledWith('刚被别处改过，已经重新读取，请再操作一次')
+    // 没改成：开关摆回去
+    expect((row(w).find('[data-action="toggle-task"]').element as HTMLInputElement).checked).toBe(
+      true,
+    )
+    await row(w).find('[data-action="toggle-task"]').setValue(false)
+    await flushPromises()
+    expect(toast.error).toHaveBeenLastCalledWith('这个任务正在运行，等这一轮跑完再改')
+  })
+
+  it('没收到结果：顶部提示，再试发同一个请求；不再试就重新读取', async () => {
+    api.send.mockImplementationOnce(async (intent: { state: string }) => {
+      intent.state = 'unknown'
+      throw new WriteOutcomeUnknownError(intent as never, new Error('timeout'))
+    })
+    api.send.mockResolvedValueOnce(receipt())
+    const w = await mountIt()
+    await row(w).find('[data-action="run"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.m-unknown-outcome').text()).toContain('运行 STRM 任务：115 电影')
+    await w.find('button[data-action="resend"]').trigger('click')
+    await flushPromises()
+    const [first, second] = api.send.mock.calls.map(([intent]) => intent)
+    expect(second).toBe(first)
+    expect(w.find('.m-unknown-outcome').exists()).toBe(false)
+  })
+
+  it('运行记录：抽屉里列这个任务的运行', async () => {
+    api.history.mockResolvedValue({ items: [], next_cursor: null, total: 0 })
+    const w = await mountIt()
+    await row(w).find('[data-action="history"]').trigger('click')
+    await flushPromises()
+    expect(api.history).toHaveBeenCalledWith('t1', { cursor: null, limit: 20 }, expect.anything())
+    expect(w.find('[data-test="task-history"]').text()).toContain('还没跑过')
+  })
+})

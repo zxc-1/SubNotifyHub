@@ -2,8 +2,14 @@
 // 任务的每条映射各有一个 profile（后端 strm_tasks.py：mapping_set_id 是任务 ID），
 // 任务视图里没有 profile_id，按任务 ID + 云盘根 + 输出根对上；不属于任何现有任务的 profile
 // （例如订阅引用的、任务归档后留下的）放「其他生成配置」。
+import { rootIdOf } from '@/api/media/directories'
 import { cronText } from '@/features/media/cron'
-import type { StrmProfileView, StrmTaskMapping, StrmTaskView } from '@/types/media'
+import type {
+  CloudAccountView,
+  StrmProfileView,
+  StrmTaskMapping,
+  StrmTaskView,
+} from '@/types/media'
 import { formatDateTime } from '@/utils/format'
 
 export type Tone = 'success' | 'info' | 'warning' | 'error' | 'neutral'
@@ -46,6 +52,13 @@ export function looseProfiles(
 ): StrmProfileView[] {
   const owners = new Set(tasks.map((t) => t.task_id))
   return profiles.filter((p) => !p.mapping_set_id || !owners.has(p.mapping_set_id))
+}
+
+/** 云盘目录怎么写：后端只给目录 ID，认得出的写根目录 / 账号默认目录 */
+export function dirLabel(account: CloudAccountView | undefined, rootId: string): string {
+  if (account && rootId === rootIdOf(account.provider_id)) return '根目录'
+  if (account && rootId === account.default_root_id) return `账号默认目录（ID ${rootId}）`
+  return `目录 ID ${rootId}`
 }
 
 /** 新映射的 ID：m1、m2… 取第一个没用过的 */

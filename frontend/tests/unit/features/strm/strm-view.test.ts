@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cronText } from '@/features/media/cron'
 import * as v from '@/features/strm/strmView'
-import { makeStrmProfile } from '../../../fixtures/media/subscriptions'
+import { makeCloudAccount, makeStrmProfile } from '../../../fixtures/media/subscriptions'
 import { makeStrmTask } from '../../../fixtures/media/strm'
 
 describe('定时说明', () => {
@@ -74,6 +74,14 @@ describe('任务和映射', () => {
       'p9',
       'p8',
     ])
+  })
+
+  it('云盘目录：根目录、账号默认目录认得出，别的写 ID', () => {
+    const account = makeCloudAccount({ default_root_id: '2345' })
+    expect(v.dirLabel(account, '0')).toBe('根目录')
+    expect(v.dirLabel(account, '2345')).toBe('账号默认目录（ID 2345）')
+    expect(v.dirLabel(account, '77')).toBe('目录 ID 77')
+    expect(v.dirLabel(undefined, '0')).toBe('目录 ID 0')
   })
 
   it('新映射的 ID 不和现有的重复', () => {
