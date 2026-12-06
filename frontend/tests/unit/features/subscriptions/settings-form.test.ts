@@ -25,7 +25,23 @@ const system = {
   ),
 }
 vi.mock('@/api/media/system', () => ({ useMediaSystemApi: () => system, MEDIA_API: '/api/media' }))
-const dirs = { cloudAccounts: vi.fn() }
+const dirs = {
+  cloudAccounts: vi.fn(),
+  send: vi.fn(),
+  accountIntent: vi.fn(
+    (bindingId: string, revision: number, changes: Record<string, unknown>, description: string) =>
+      reactive({
+        key: `account_${++seq}`,
+        method: 'PATCH',
+        path: `/api/media/cloud-accounts/${bindingId}`,
+        body: { expected_revision: revision, ...changes },
+        description,
+        sensitive: false,
+        createdAt: 0,
+        state: 'idle',
+      }),
+  ),
+}
 vi.mock('@/api/media/directories', async () => {
   const actual =
     await vi.importActual<typeof import('@/api/media/directories')>('@/api/media/directories')
@@ -49,6 +65,8 @@ const DirPicker = {
     <span data-test="dir-value">{{ modelValue ? modelValue.binding_id + ':' + modelValue.root_id : '未选择' }}</span>
     <button type="button" data-test="pick-quark" :disabled="disabled"
       @click="$emit('update:modelValue', { binding_id: 'binding_quark', root_id: '0' })" />
+    <button type="button" data-test="pick-999" :disabled="disabled"
+      @click="$emit('update:modelValue', { binding_id: accounts[0].binding_id, root_id: '999' })" />
   </div>`,
 }
 
@@ -199,6 +217,32 @@ describe('订阅设置表单', () => {
     expect(w.find('[data-test="no-target"]').exists()).toBe(true)
     await save(w)
     expect(lastPatch()).toEqual({ subscription_defaults: { target: null } })
+  })
+
+  it('每个账号的默认目录：选了马上保存，不算进保存条；账号被别处改过时重读账号', async () => {
+    dirs.send.mockResolvedValueOnce({ ...ACCOUNTS[1], default_root_id: '999', revision: 3 })
+    const w = await mountForm()
+    const quark = section(w, 'target').find('[data-account-dir="binding_quark"]')
+    expect(quark.find('[data-test="dir-value"]').text()).toBe('binding_quark:0')
+    await quark.find('[data-test="pick-999"]').trigger('click')
+    await flushPromises()
+    expect(dirs.accountIntent).toHaveBeenCalledWith(
+      'binding_quark',
+      2,
+      { default_root_id: '999' },
+      '改「夸克 · 夸克」的默认目录',
+    )
+    expect(quark.find('[data-test="dir-value"]').text()).toBe('binding_quark:999')
+    expect(w.find('[data-test="settings-dirty"]').text()).toBe('没有改动')
+
+    dirs.send.mockRejectedValueOnce(new ApiError('账号版本已变化', 409, 'REVISION_CONFLICT', {}))
+    dirs.cloudAccounts.mockResolvedValueOnce([ACCOUNTS[0], { ...ACCOUNTS[1], revision: 9 }])
+    await section(w, 'target')
+      .find('[data-account-dir="binding_115"] [data-test="pick-999"]')
+      .trigger('click')
+    await flushPromises()
+    expect(dirs.cloudAccounts).toHaveBeenCalledTimes(2)
+    expect(quark.find('[data-test="dir-value"]').text()).toBe('binding_quark:0')
   })
 
   it('搜索来源选自定义：列出能力表的来源，按排好的顺序提交开着的', async () => {

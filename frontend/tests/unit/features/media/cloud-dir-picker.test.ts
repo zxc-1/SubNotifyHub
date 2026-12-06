@@ -57,6 +57,19 @@ describe('CloudDirPicker：账号 + 面包屑 + 子目录分页', () => {
     expect(w.find('[data-test="dir-label"]').text()).toBe('账号默认目录（ID 2345）')
   })
 
+  it('只改一个账号的目录时可以不显示账号下拉（这一行前面已经写了是哪个账号）', async () => {
+    const w = mount(CloudDirPicker, {
+      props: {
+        accounts: [quark],
+        modelValue: { binding_id: 'binding_quark', root_id: '888' },
+        hideAccount: true,
+      },
+    })
+    expect(w.find('select').exists()).toBe(false)
+    expect(w.find('[data-test="dir-label"]').text()).toBe('账号默认目录（ID 888）')
+    expect(w.find('[data-test="toggle-browser"]').exists()).toBe(true)
+  })
+
   it('换账号时目录换成那个账号的默认目录', async () => {
     const w = mount(CloudDirPicker, {
       props: {

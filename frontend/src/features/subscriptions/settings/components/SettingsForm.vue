@@ -15,6 +15,7 @@ import CronField from '@/features/media/components/CronField.vue'
 import ErrorDetail from '@/features/media/components/ErrorDetail.vue'
 import RevisionConflict from '@/features/media/components/RevisionConflict.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
+import AccountDefaultDirs from './AccountDefaultDirs.vue'
 import AccountOverrides from './AccountOverrides.vue'
 import CleanupDefaults from './CleanupDefaults.vue'
 import SearchDefaults, { type SearchPart } from './SearchDefaults.vue'
@@ -239,6 +240,20 @@ async function onRestore(): Promise<void> {
               <p v-else class="ss-note" data-test="no-target">
                 没设默认：新建订阅时要自己选账号和目录。
               </p>
+            </div>
+          </div>
+          <div class="ss-row ss-divided">
+            <span class="ss-label">每个账号的默认目录</span>
+            <div class="ss-control">
+              <p class="ss-note">
+                新建订阅、STRM、整理里换到这个账号时，目录先停在这里。选了就保存，不用点下面的保存。
+              </p>
+              <AccountDefaultDirs
+                :accounts="accounts"
+                :disabled="disabled"
+                @updated="form.replaceAccount"
+                @reload="form.reloadAccounts()"
+              />
             </div>
           </div>
         </SettingsBlock>

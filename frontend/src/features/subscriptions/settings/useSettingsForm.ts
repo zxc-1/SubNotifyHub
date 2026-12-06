@@ -253,8 +253,13 @@ export function useSettingsForm() {
     accounts.value = accounts.value.map((a) => (a.binding_id === view.binding_id ? view : a))
   }
 
+  /** 账号被别处改过（409）以后重读；读不到时提示，列表保持原样 */
   async function reloadAccounts(): Promise<void> {
-    accounts.value = await dirs.cloudAccounts()
+    try {
+      accounts.value = await dirs.cloudAccounts()
+    } catch (err) {
+      toast.error(`网盘账号没读到：${describeMediaError(err).message}`)
+    }
   }
 
   const conflictLabels = computed(() => conflict.value?.paths.map(fieldLabel) ?? [])

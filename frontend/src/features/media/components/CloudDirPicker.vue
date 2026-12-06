@@ -41,8 +41,10 @@ const props = withDefaults(
     accounts: CloudAccountView[]
     modelValue: DirTarget | null
     disabled?: boolean
+    /** 只改一个账号的目录、前面已经写了是哪个账号时（订阅设置的每个账号的默认目录），不显示账号下拉 */
+    hideAccount?: boolean
   }>(),
-  { disabled: false },
+  { disabled: false, hideAccount: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [target: DirTarget] }>()
 const api = useMediaDirectoriesApi()
@@ -373,6 +375,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <div class="cdp-row">
         <select
+          v-if="!hideAccount"
           class="m-select cdp-account"
           :value="modelValue?.binding_id ?? ''"
           aria-label="网盘账号"
