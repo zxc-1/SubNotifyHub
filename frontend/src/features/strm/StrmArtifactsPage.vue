@@ -1,8 +1,11 @@
 <script setup lang="ts">
-// features/strm/StrmArtifactsPage.vue —— STRM 的一个子页，内容在后面的任务里加
+// features/strm/StrmArtifactsPage.vue —— STRM 产物页（/admin/strm/artifacts）
+import StrmArtifacts from './components/StrmArtifacts.vue'
 import StrmGate from './components/StrmGate.vue'
 </script>
 
 <template>
-  <StrmGate />
+  <StrmGate>
+    <StrmArtifacts />
+  </StrmGate>
 </template>

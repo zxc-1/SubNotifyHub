@@ -13,6 +13,7 @@ import type {
   SharePlaybackReceivePage,
   StrmArtifactPage,
   StrmArtifactState,
+  StrmArtifactView,
   StrmProfilePage,
   StrmRunMode,
   StrmTaskDefinition,
@@ -148,6 +149,8 @@ export function strmApi(api: ApiClient) {
       get<StrmProfilePage>('/strm-profiles', { ...query }, signal),
     artifacts: (query: ArtifactsQuery = {}, signal?: AbortSignal) =>
       get<StrmArtifactPage>('/artifacts', { ...query }, signal),
+    artifact: (id: string, signal?: AbortSignal) =>
+      get<StrmArtifactView>(`/artifacts/${enc(id)}`, undefined, signal),
     recentReceives: (query: ReceivesQuery = {}, signal?: AbortSignal) =>
       get<SharePlaybackReceivePage>('/share-playback/recent-receives', { ...query }, signal),
     urlParams: (signal?: AbortSignal) =>

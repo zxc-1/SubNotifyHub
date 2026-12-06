@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import { ApiError } from '@/api/errors'
 import { WriteOutcomeUnknownError } from '@/api/media/request'
 import { makeCloudAccount, makeStrmProfile } from '../../../fixtures/media/subscriptions'
@@ -79,7 +79,14 @@ const DrawerStub = {
 let wrapper: VueWrapper | null = null
 async function mountIt() {
   wrapper = mount(StrmTasks, {
-    global: { stubs: { JobDrawer: true, StrmTaskEditor: true, Drawer: DrawerStub } },
+    global: {
+      stubs: {
+        JobDrawer: true,
+        StrmTaskEditor: true,
+        Drawer: DrawerStub,
+        RouterLink: RouterLinkStub,
+      },
+    },
   })
   await flushPromises()
   return wrapper
@@ -126,6 +133,12 @@ describe('STRM 任务列表', () => {
     expect(mapping(w, 'm1').text()).toContain('/strm/movies')
     expect(mapping(w, 'm1').find('[data-test="artifact-count"]').text()).toBe('产物 1,234')
     expect(api.artifacts).toHaveBeenCalledWith({ profile_id: 'p1', limit: 1 })
+    // 产物数链到产物页，按这条映射的配置筛
+    expect(mapping(w, 'm1').findComponent(RouterLinkStub).props('to')).toEqual({
+      name: 'strm-artifacts',
+      query: { profile: 'p1' },
+    })
+    expect(mapping(w, 'm3').findComponent(RouterLinkStub).exists()).toBe(false)
     // 还没有 profile 的映射（没保存成功过）不能单独运行
     for (const action of ['full', 'repair']) {
       expect(

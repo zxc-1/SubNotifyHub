@@ -41,6 +41,10 @@ const countText = (profile: StrmProfileView | null) => {
   return n === undefined ? '产物 …' : n === null ? '产物 ?' : `产物 ${n.toLocaleString('en-US')}`
 }
 const DEFAULT_SCHEDULE = { enabled: false, cron: '0 */6 * * *', timezone: 'Asia/Shanghai' }
+const artifactsLink = (profile: StrmProfileView) => ({
+  name: 'strm-artifacts',
+  query: { profile: profile.profile_id },
+})
 
 // ---- 运行记录 ----
 const historyOf = ref<StrmTaskView | null>(null)
@@ -294,7 +298,14 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
               <Icon name="layers" :size="14" />
               <span class="st-path">{{ m.mapping.output_root }}</span>
             </span>
-            <span class="st-count m-num" data-test="artifact-count">{{
+            <RouterLink
+              v-if="m.profile"
+              class="st-count m-num"
+              data-test="artifact-count"
+              :to="artifactsLink(m.profile)"
+              >{{ countText(m.profile) }}</RouterLink
+            >
+            <span v-else class="st-count m-num" data-test="artifact-count">{{
               countText(m.profile)
             }}</span>
             <span class="st-map-actions">
@@ -369,7 +380,12 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
                 <Icon name="layers" :size="14" />
                 <span class="st-path">{{ p.output_root }}</span>
               </span>
-              <span class="st-count m-num" data-test="artifact-count">{{ countText(p) }}</span>
+              <RouterLink
+                class="st-count m-num"
+                data-test="artifact-count"
+                :to="artifactsLink(p)"
+                >{{ countText(p) }}</RouterLink
+              >
             </p>
           </div>
           <span class="st-map-actions">
@@ -559,6 +575,13 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
   font-size: var(--fs-xs);
   color: var(--m-text-3);
   white-space: nowrap;
+}
+a.st-count {
+  color: var(--accent);
+  text-decoration: none;
+}
+a.st-count:hover {
+  text-decoration: underline;
 }
 .st-loose {
   margin-top: 24px;

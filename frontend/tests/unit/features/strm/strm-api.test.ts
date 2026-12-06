@@ -23,6 +23,7 @@ describe('STRM 接口', () => {
     await api.history(task.task_id, { cursor: 'c1', limit: 20 })
     await api.profiles({ limit: 200 })
     await api.artifacts({ profile_id: 'p1', state: 'committed', cursor: null, limit: 50 })
+    await api.artifact('artifact/1')
     await api.recentReceives({ binding_id: 'b1', limit: 50 })
     await api.urlParams()
     expect(
@@ -37,6 +38,7 @@ describe('STRM 接口', () => {
         { profile_id: 'p1', state: 'committed', cursor: null, limit: 50 },
         true,
       ],
+      ['/api/media/artifacts/artifact%2F1', undefined, true],
       ['/api/media/share-playback/recent-receives', { binding_id: 'b1', limit: 50 }, true],
       ['/api/media/config-tools/strm-url-params', undefined, true],
     ])
