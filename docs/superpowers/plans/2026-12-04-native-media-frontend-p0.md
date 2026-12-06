@@ -241,6 +241,6 @@ T27 联调（12-05）：后端是 Codex 工作树的未提交代码，起在 180
 3. `progress.phase` 和步骤的 `key` 是内部标识（`maintenance:<job_id>:<hash>`、`maintenance_targets`），没有给人看的名字。
 4. MediaHelp 导入预览的 `task_name` 都是「旧数据导入预览」，几个并排时分不出是哪个旧实例。
 5. 给人看的英文：`services/media_workflows/stores/jobs.py` 第 45～50 行的 `_ERROR_DEFAULTS`（例如 `OPERATION_OUTCOME_UNKNOWN` 的 "A dispatched operation must be reconciled"）、第 834 行重试事件的 "New execution attempt queued"。
-6. 建议：`/health` 直接给同时执行上限。现在 `worker.active` 是 worker 循环数，比同时执行数多一个（留给取消、核实），前端只好另读 `/config`（8f0631be）。
+6. 建议：`/health` 直接给同时执行上限。现在 `worker.active` 是 worker 循环数，比同时执行数多一个（留给取消、核实），前端只好另读 `/config`（8f0631be）。12-06 已改：后端 #344 加了 `worker.capacity`（`runner.max_execution`），调度条改读它，不再另读 `/config`。
 7. 取消待人工确认的任务时核实又失败，任务退回待人工确认，`cancel_requested_at` 还留着、复核完会取消；但 JobView 不带这个标记，界面没法告诉用户「已请求取消」。
 8. 没有计数的步骤和阶段也报 `processed=0`（`total` 为空，`checkpoint_in` 的默认值），完成的导入预览详情写「已处理 0」「完成 0」，看着像什么都没做；没有计数时应该给 null。

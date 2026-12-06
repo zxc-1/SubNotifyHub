@@ -248,7 +248,6 @@ async function onCleanup(): Promise<void> {
           :error="store.healthError"
           :busy="queueBusy"
           :now="store.now"
-          :capacity="store.capacity"
           @set-queue="onSetQueue"
           @cleanup="onCleanup"
         />

@@ -57,6 +57,8 @@ test.describe('任务中心', () => {
     await expect(running.locator('[data-engine="rapid"]')).toContainText('上传中')
     await expect(page.locator('[data-section="queue"] [data-queue-row]')).toContainText('三体')
     await expect(page.locator('[aria-label="调度"]')).toContainText('执行中')
+    // 上限取 /health 的 worker.capacity（夹具是 1），不是任务设置里的同时执行数（夹具是 2）
+    await expect(page.locator('[data-fact="running"] dd')).toHaveText('1 / 1')
   })
 
   test('取消请求带幂等键和 expected_revision', async ({ page }) => {

@@ -105,8 +105,6 @@ export const useTasksStore = defineStore('tasks', () => {
   const jobs = ref<Record<string, JobView>>({})
   const health = ref<HealthView | null>(null)
   const healthError = ref<unknown>(null)
-  /** 任务设置里的同时执行数（worker_concurrency）；调度条执行中的上限，没读到为 null */
-  const capacity = ref<number | null>(null)
   const loads = ref(0)
   const loaded = ref(false)
   const error = ref<unknown>(null)
@@ -217,12 +215,7 @@ export const useTasksStore = defineStore('tasks', () => {
     cancelLater('queue')
     loads.value += 1
     clock.value = Date.now()
-    const side = Promise.all([
-      loadHealth(),
-      loadCapacity(),
-      loadEngine('rapid'),
-      loadEngine('dedup'),
-    ])
+    const side = Promise.all([loadHealth(), loadEngine('rapid'), loadEngine('dedup')])
     try {
       const pages = await Promise.all(BOARD_QUERIES.map((query) => net.jobs(query)))
       replaceBoard(
@@ -247,17 +240,6 @@ export const useTasksStore = defineStore('tasks', () => {
       healthError.value = null
     } catch (err) {
       if (!(err instanceof AbortError)) healthError.value = err
-    }
-  }
-
-  /** 设置页改了同时执行数，回到调度台时整表重读会带上新值；读不到就沿用上次读到的 */
-  async function loadCapacity(): Promise<void> {
-    try {
-      const value = (await system.config()).values.worker_concurrency
-      capacity.value = Number.isInteger(value) && value > 0 ? value : null
-    } catch (err) {
-      if (!(err instanceof AbortError))
-        console.warn('[tasks] 任务设置没读到，调度条的执行中先按上次读到的上限写：', err)
     }
   }
 
@@ -587,7 +569,6 @@ export const useTasksStore = defineStore('tasks', () => {
   return {
     health,
     healthError,
-    capacity,
     loading: computed(() => loads.value > 0),
     loaded,
     error,
