@@ -4,6 +4,7 @@
 // 通知由 Emby 推送到 POST /emby/webhook 触发，不依赖这里的地址和 Key；地址和 Key 只用于本服务主动访问 Emby。
 // 下面一张卡把「等横图」画成时间线：推送到达后每隔 N 秒问一次 Emby，找到背景图就停，超时改用海报
 // （notifier/service/enrich_covers_probe_ops.py wait_for_emby_fanart；间隔 EMBY_WAIT_FOR_IMAGE_INTERVAL，默认 3 秒，后端按至少 1 秒取整）。
+// 原生媒体后端可用时最下面多一张原生卡片（推送怎么处理、同步删除），各自保存，不进底部保存条。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -13,6 +14,8 @@ import FieldSecret from '../FieldSecret.vue'
 import FieldSwitch from '../FieldSwitch.vue'
 import FieldTune from '../FieldTune.vue'
 import CfgHero from '../CfgHero.vue'
+import NativeEmbyCard from '../native/NativeEmbyCard.vue'
+import { useNativeGate } from '../native/useNativeGate'
 import BrandLogo from '@/components/BrandLogo.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
@@ -24,6 +27,7 @@ const toast = useToast()
 const { current, services } = storeToRefs(store)
 const probe = useProbe('emby')
 const background = useBackgroundCheck('emby')
+const native = useNativeGate()
 
 const EMBY_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/></svg>`
 
@@ -274,6 +278,8 @@ async function onTest(): Promise<void> {
             />
           </div>
         </div>
+
+        <NativeEmbyCard v-if="native" />
       </section>
     </div>
   </article>

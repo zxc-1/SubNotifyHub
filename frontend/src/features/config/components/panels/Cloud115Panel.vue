@@ -6,6 +6,7 @@
 // 这个 Cookie 由媒体去重、Rapid 目标盘、NSFW 投递和 TG 离线下载、分享、账号共用。
 // 扫码：开始时后端立即把所选方式写入 .env；状态 0 等待、1 已扫码待确认、2 完成、-1/-2 失效。
 // 后端的 {ok:false} 经信封层变成抛错，所以「MediaHelp 未配置」要在 catch 里分辨。
+// 原生媒体后端可用时登录方式下面多一张原生卡片：原生用的 115 账号（核对、默认目录、回收站密码）。
 
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -21,6 +22,8 @@ import FieldTune from '../FieldTune.vue'
 import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
+import NativeAccountsCard from '../native/NativeAccountsCard.vue'
+import { useNativeGate } from '../native/useNativeGate'
 import BrandLogo, { type BrandName } from '@/components/BrandLogo.vue'
 import { useConfigStore } from '../../store'
 import { useBackgroundCheck, useProbe } from '../../probe'
@@ -38,6 +41,7 @@ const { confirm } = useConfirm()
 const ws = useWebSocket()
 const { current, original, services } = storeToRefs(store)
 const probe = useProbe('cloud115')
+const native = useNativeGate()
 const background = useBackgroundCheck('cloud115')
 
 const CLOUD_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>`
@@ -540,6 +544,8 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
           </div>
           <FieldSecret id="cloud115_cookie" label="Cookie" placeholder="扫码、同步或手动粘贴" />
         </div>
+
+        <NativeAccountsCard v-if="native" :providers="['pan115']" />
       </section>
 
       <CfgSection

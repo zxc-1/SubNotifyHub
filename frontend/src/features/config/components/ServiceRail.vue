@@ -6,8 +6,10 @@
 
 import { computed, nextTick, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import { useConfigStore } from '../store'
 import type { ServiceId, ServiceStatus } from '../api'
+import { useNativeGate } from './native/useNativeGate'
 
 interface ServiceMeta {
   id: ServiceId
@@ -145,6 +147,17 @@ interface RailRow {
 const store = useConfigStore()
 const { activeService, services, dirtyByServiceMap, deadletterPending } = storeToRefs(store)
 
+// 原生订阅后端下 Forward / Rex 不再连 MediaHelp：副标题和面板标题（ForwardPanel.vue）一样换成原生媒体后端
+const caps = useMediaCapabilities()
+const nativeReady = useNativeGate()
+const nativeForward = computed(() => nativeReady.value && caps.subscriptionBackend === 'native')
+
+function subtitleOf(svc: ServiceMeta): string {
+  return svc.id === 'forward' && nativeForward.value
+    ? '共享订阅 · 原生媒体后端 · 客户端接入'
+    : svc.subtitle
+}
+
 const railRef = ref<HTMLElement | null>(null)
 
 const rows = computed<RailRow[]>(() => {
@@ -220,7 +233,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
           <span class="svc-icon" v-html="row.service.icon" />
           <span class="svc-text">
             <span class="svc-name">{{ row.service.name }}</span>
-            <span class="svc-meta">{{ row.service.subtitle }}</span>
+            <span class="svc-meta">{{ subtitleOf(row.service) }}</span>
           </span>
           <span class="svc-trail">
             <span

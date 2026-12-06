@@ -3,6 +3,8 @@
 // 整行是一个 role="switch" 按钮：标题作为可访问名，说明作为可访问描述。
 // 默认是一张描边卡片；plain 是无边框的一行（放进面板自己的卡片里用）；compact 用于面板头部的总开关。
 // tone="warn" 用于放宽安全限制的开关：开启时整行用警示色。
+// 给了 modelValue 时是 v-model 用法（原生卡片的草稿）：按它显示，点了只发 update:modelValue，
+// 不写配置页的 .env 改动（不进底部保存条）。
 
 import { computed } from 'vue'
 import { useConfigStore } from '../store'
@@ -19,8 +21,15 @@ interface Props {
   fallback?: boolean
   wide?: boolean
   plain?: boolean
+  modelValue?: boolean
 }
-const props = withDefaults(defineProps<Props>(), { desc: '', tone: 'default', fallback: false })
+const props = withDefaults(defineProps<Props>(), {
+  desc: '',
+  tone: 'default',
+  fallback: false,
+  modelValue: undefined,
+})
+const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
 const store = useConfigStore()
 
@@ -29,6 +38,7 @@ function truthy(v: unknown): boolean {
 }
 
 const on = computed<boolean>(() => {
+  if (props.modelValue !== undefined) return props.modelValue
   const v = store.current[props.id]
   if (v == null || v === '') return props.fallback
   return truthy(v)
@@ -36,7 +46,8 @@ const on = computed<boolean>(() => {
 
 function toggle(): void {
   if (props.disabled) return
-  store.setField(props.id, !on.value)
+  if (props.modelValue !== undefined) emit('update:modelValue', !on.value)
+  else store.setField(props.id, !on.value)
 }
 </script>
 

@@ -69,7 +69,18 @@ beforeEach(() => {
       headers: { 'Content-Type': 'application/json' },
     }),
   )
-  vi.stubGlobal('fetch', fetchMock)
+  // 面板会读原生媒体后端的能力表（原生订阅后端时换说明）：这里当后端没部署原生媒体（404），
+  // 面板和原来一样；fetchMock 只看配置页自己的请求
+  vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).startsWith('/api/media/')
+      ? Promise.resolve(
+          new Response(
+            JSON.stringify({ success: false, error: { code: 'NOT_FOUND', message: 'Not Found' } }),
+            { status: 404, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+      : fetchMock(input, init),
+  )
 })
 
 afterEach(() => {

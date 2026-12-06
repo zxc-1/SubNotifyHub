@@ -3,6 +3,8 @@ import { authAndMock, buttonsCoveredByToastClose, waitForEnterTransition } from 
 import { defaultConfig, mockNativeMedia } from './media-helpers'
 import { mockSubscriptions } from './subscription-helpers'
 import { mockStrm } from './strm-helpers'
+import { mockConfigNative } from './config-native-helpers'
+import { makeRe0Account, makeRe0Authorization } from '../fixtures/media/integrations'
 import { makeArtifact, makeStrmTask } from '../fixtures/media/strm'
 import { makeJob } from '../fixtures/media/jobs'
 import { makeMediaConfig } from '../fixtures/media/settings'
@@ -72,7 +74,11 @@ test.describe('mobile viewport smoke', () => {
       const one = url.pathname.match(/\/tasks\/([^/]+)$/)
       if (one) {
         const task = tasks.find((t) => t.task_id === one[1])
-        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: task }) })
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data: task }),
+        })
       }
       const wanted = new Set((url.searchParams.get('status') ?? '').split(',').filter(Boolean))
       const matched = tasks.filter((t) => !wanted.size || wanted.has(t.status))
@@ -95,7 +101,9 @@ test.describe('mobile viewport smoke', () => {
     const done = page.locator('[data-section="done"]')
     await expect(active.locator('.rapid-task-card')).toHaveCount(14, { timeout: 10_000 })
     // 行内操作不被挤出：取消整个露在屏幕里（网格自动排位曾把操作列塞进 40px 的海报列，被列表裁掉大半）
-    await expect(active.locator('.rapid-task-card').first().getByRole('button', { name: '取消' })).toBeInViewport({ ratio: 1 })
+    await expect(
+      active.locator('.rapid-task-card').first().getByRole('button', { name: '取消' }),
+    ).toBeInViewport({ ratio: 1 })
     await expect(done.locator('.rapid-task-card')).toHaveCount(24)
     await expect(done).toContainText('已显示 24 / 26')
     await done.getByRole('button', { name: '加载更多' }).click()
@@ -175,11 +183,18 @@ test.describe('mobile ultra-narrow & landscape', () => {
       await expect(title).toBeVisible({ timeout: 10_000 })
       const m = await title.evaluate((el) => {
         const s = getComputedStyle(el)
-        return { clipped: el.scrollWidth > el.clientWidth + 1, display: s.display, overflow: s.textOverflow }
+        return {
+          clipped: el.scrollWidth > el.clientWidth + 1,
+          display: s.display,
+          overflow: s.textOverflow,
+        }
       })
       if (!m.clipped) continue
       expect(m.overflow, `${width} 宽品牌字被截断但没有省略号`).toBe('ellipsis')
-      expect(m.display, `${width} 宽 .brand-title 为 ${m.display}，text-overflow 不会生效`).not.toMatch(/flex/)
+      expect(
+        m.display,
+        `${width} 宽 .brand-title 为 ${m.display}，text-overflow 不会生效`,
+      ).not.toMatch(/flex/)
     }
   })
 
@@ -402,10 +417,20 @@ test.describe('media management header on phones', () => {
     test(`${size.width} 宽下当前模块 tab 完整露出`, async ({ page }) => {
       await authAndMock(page)
       await page.setViewportSize(size)
-      for (const path of ['/admin/dedup', '/admin/dedup/monitor', '/admin/hotlist', '/admin/hotlist/builtins', '/admin/rapid']) {
+      for (const path of [
+        '/admin/dedup',
+        '/admin/dedup/monitor',
+        '/admin/hotlist',
+        '/admin/hotlist/builtins',
+        '/admin/rapid',
+      ]) {
         await page.goto(path, { waitUntil: 'domcontentloaded' })
-        await expect(page.locator('.media-tabs-primary [aria-current="page"]')).toBeVisible({ timeout: 10_000 })
-        await expect.poll(() => currentTabClip(page), { timeout: 5_000, message: path }).toBeLessThanOrEqual(1)
+        await expect(page.locator('.media-tabs-primary [aria-current="page"]')).toBeVisible({
+          timeout: 10_000,
+        })
+        await expect
+          .poll(() => currentTabClip(page), { timeout: 5_000, message: path })
+          .toBeLessThanOrEqual(1)
       }
     })
   }
@@ -451,6 +476,64 @@ test.describe('task center on phones', () => {
     await drawer.locator('[data-job-action="cancel"]').click()
     await page.locator('.modal').getByRole('button', { name: '取消任务' }).click()
     await expect.poll(() => mock.writes.map((w) => w.path)).toEqual(['/jobs/job_c/cancel'])
+  })
+})
+
+test.describe('config native cards on phones', () => {
+  // 原生卡片（P2b）塞进原来的面板：320 超窄屏下不能把面板撑出横向滚动，HDHive 授权步骤也一样
+  test('配置页的原生卡片在 320 超窄屏下不横向溢出', async ({ page }) => {
+    await authAndMock(page)
+    await mockConfigNative(page, {
+      re0Account: makeRe0Account({ state: 'disconnected', reason: null }),
+    })
+    await page.route('**/api/media/search/re0/authorize', (route) =>
+      route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: true, data: makeRe0Authorization() }),
+      }),
+    )
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.service-rail')).toBeVisible({ timeout: 10_000 })
+    for (const id of ['emby', 'cloud115', 'rapid', 'notifier', 'forward']) {
+      await page.locator(`button.service-card[data-service="${id}"]`).click()
+      await expect(page.locator(`article[data-panel="${id}"]`)).toBeVisible()
+      await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    }
+    await page.locator('button.service-card[data-service="hdhive"]').click()
+    const oauth = page.locator('[data-role="re0-native"] .native-card').nth(1)
+    await oauth.locator('[data-action="authorize"]').click()
+    await expect(oauth.locator('[data-role="challenge"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await expect(oauth.locator('[data-action="confirm"]')).toBeVisible()
+  })
+
+  test('HDHive 的四种搜索方式在 320 下排成两行两列，选项名不折断', async ({ page }) => {
+    await authAndMock(page)
+    await mockConfigNative(page)
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.service-rail')).toBeVisible({ timeout: 10_000 })
+    await page.locator('button.service-card[data-service="hdhive"]').click()
+    const group = page.locator('[data-field="native-re0-mode"]')
+    await expect(group.locator('[role="radio"]')).toHaveCount(4)
+    const layout = await group.evaluate((el) => {
+      const radios = [...el.querySelectorAll<HTMLElement>('[role="radio"]')]
+      const lines = (node: Element) => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        return range.getClientRects().length
+      }
+      return {
+        tops: radios.map((b) => Math.round(b.getBoundingClientRect().top)),
+        labelLines: radios.map((b) => lines(b.querySelector('.cfg-choice-label')!)),
+      }
+    })
+    expect(layout.labelLines).toEqual([1, 1, 1, 1])
+    expect(layout.tops[1]).toBe(layout.tops[0])
+    expect(layout.tops[3]).toBe(layout.tops[2])
+    expect(layout.tops[2]).toBeGreaterThan(layout.tops[0])
   })
 })
 

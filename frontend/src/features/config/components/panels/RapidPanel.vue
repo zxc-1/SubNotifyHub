@@ -4,6 +4,8 @@
 //      → 运行参数（RapidRuntimeTuning）。
 // 来源凭据走 PUT /api/netdisk-rapid/sources/{id} 即时保存；运行参数仍是 cloud115 group 字段，经 DirtyDock 保存。
 // 任务监控/重试界面在 features/rapid/RapidTasksPage.vue（路由 /admin/rapid），此处只管配置。
+// 原生媒体后端可用时最下面多一张原生卡片：原生用的夸克、UC、天翼账号（凭据仍是这里的来源凭据）。
+// 这个面板没有 cfg-panel 外壳，卡片外面套一层 cfg-panel 才有配置页卡片的样式。
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from '@/components/Icon.vue'
@@ -12,6 +14,8 @@ import RapidRuntimeTuning from '../RapidRuntimeTuning.vue'
 import RapidSourceDrawer from '../RapidSourceDrawer.vue'
 import RapidSourceFlow from '../RapidSourceFlow.vue'
 import RapidSourceGrid from '../RapidSourceGrid.vue'
+import NativeAccountsCard from '../native/NativeAccountsCard.vue'
+import { useNativeGate } from '../native/useNativeGate'
 import { targetState } from '../../rapidSourceMeta'
 import { useConfigStore } from '../../store'
 import { useRapidSources } from '@/features/rapid/useRapidSources'
@@ -20,6 +24,7 @@ const RAPID_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none
 
 const store = useConfigStore()
 const cap = useRapidSources()
+const native = useNativeGate()
 onMounted(() => void cap.load(false))
 onBeforeUnmount(() => cap.dispose())
 
@@ -103,6 +108,12 @@ function goTarget(): void {
           <span class="svc-section-meta">修改后点右下角「应用变更」生效</span>
         </div>
         <RapidRuntimeTuning />
+      </section>
+
+      <section v-if="native" class="svc-section">
+        <div class="cfg-panel">
+          <NativeAccountsCard :providers="['quark', 'uc', 'cloud189']" />
+        </div>
       </section>
     </div>
 

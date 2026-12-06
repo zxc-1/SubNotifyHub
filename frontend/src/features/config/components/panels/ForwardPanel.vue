@@ -7,6 +7,10 @@
 // 说明句多数被 ForwardPanel.test.ts 逐句锁定：这里只改外观和补缺失的内容，不改原有措辞。
 // 总开关 FORWARD_BRIDGE_ENABLED 关闭后，/forward 和 /rex 返回 503（/forward/ping 除外），
 // 不影响 MediaHelp 通知回调（forward_bridge/route_dependencies.py ensure_enabled）。
+// 原生订阅后端（capabilities.subscription_backend=native，设计 6.6「Forward / Rex」）下，两个客户端在原来的
+// 地址用本项目的管理员账号登录（forward_bridge/native_auth.py），不再连 MediaHelp：拓扑图的上游换成原生媒体后端，
+// 头部不再给 MediaHelp 的连接状态和测试；上游 MediaHelp 分区照旧收着，写明这时用不到。原生后端没部署、关着
+// 或订阅后端还是 MediaHelp 时面板和原来一样。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -19,6 +23,8 @@ import CfgSection from '../CfgSection.vue'
 import CfgNote from '../CfgNote.vue'
 import CfgHero from '../CfgHero.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
+import { useMediaCapabilities } from '@/stores/mediaCapabilities'
+import { useNativeGate } from '../native/useNativeGate'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
@@ -28,6 +34,9 @@ import { mediahelpFailureState, mediahelpFailureText, mediahelpHeadline } from '
 const store = useConfigStore()
 const { services } = storeToRefs(store)
 const toast = useToast()
+const caps = useMediaCapabilities()
+const nativeReady = useNativeGate()
+const native = computed(() => nativeReady.value && caps.subscriptionBackend === 'native')
 
 const FORWARD_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg>`
 
@@ -151,10 +160,12 @@ async function onTest(): Promise<void> {
     <CfgHero
       :icon="FORWARD_ICON"
       title="Forward / Rex 订阅桥"
-      subtitle="共享订阅 · MediaHelp 上游 · 客户端接入"
+      :subtitle="
+        native ? '共享订阅 · 原生媒体后端 · 客户端接入' : '共享订阅 · MediaHelp 上游 · 客户端接入'
+      "
       :tone="forwardState.status"
       :pill="false"
-      action-text="测试 MediaHelp"
+      :action-text="native ? '' : '测试 MediaHelp'"
       action-title="仅检查上游订阅接口；缺少上游 Token 时会先登录"
       :action-busy="forwardState.status === 'loading'"
       @action="onTest"
@@ -169,6 +180,7 @@ async function onTest(): Promise<void> {
       </template>
       <template #actions>
         <span
+          v-if="!native"
           class="status-pill cfg-hero-pill"
           :class="forwardState.status"
           data-status-pill="forward"
@@ -199,6 +211,12 @@ async function onTest(): Promise<void> {
     </CfgHero>
     <div class="svc-panel-body">
       <section class="svc-section fwd-body">
+        <CfgNote v-if="native" data-role="native-mode">
+          订阅现在归原生媒体后端管：Forward 和 Rex 在原来的接入地址用本项目的管理员账号登录（<code
+            >POST /api/v1/login/access-token</code
+          >），不再连 MediaHelp。先在后台改掉初始密码；改了管理员账号或密码以后，要在 Rex
+          重新登录。Forward 照旧要带 <code>X-Forward-Token</code>。
+        </CfgNote>
         <CfgNote v-if="!bridgeEnabled" tone="warn">
           订阅桥已停用：<code>/forward</code> 和 <code>/rex</code> 返回 503。
           <code>/forward/ping</code> 和 MediaHelp 通知回调不受影响。
@@ -267,7 +285,12 @@ async function onTest(): Promise<void> {
             </svg>
           </div>
 
-          <div class="fwd-up" :data-tone="upstreamTone">
+          <div v-if="native" class="fwd-up" data-tone="ok" data-role="native-upstream">
+            <span class="fwd-up-icon" aria-hidden="true" v-html="ICON.server" />
+            <b>原生媒体后端</b>
+            <small>本机管理订阅 · 管理员账号登录</small>
+          </div>
+          <div v-else class="fwd-up" :data-tone="upstreamTone">
             <BrandLogo class="fwd-up-mark" name="mediahelp" :size="48" />
             <b>MediaHelp</b>
             <small>{{ upstreamStatus.replace('MediaHelp ', '') }}</small>
@@ -284,7 +307,11 @@ async function onTest(): Promise<void> {
       <CfgSection
         class="fwd-shared"
         title="共享订阅行为"
-        desc="Forward 与 Rex 共用上游账号、订阅缓存和季度设置。"
+        :desc="
+          native
+            ? 'Forward 与 Rex 共用订阅缓存和季度设置。'
+            : 'Forward 与 Rex 共用上游账号、订阅缓存和季度设置。'
+        "
       >
         <FieldSwitch id="forward_debug" label="调试模式">
           开放
@@ -311,10 +338,15 @@ async function onTest(): Promise<void> {
       <CfgSection
         title="上游 MediaHelp"
         :icon="ICON.server"
+        :meta="native ? '原生模式下用不到' : ''"
         collapsible
         desc="测试仅检查上游订阅接口；缺少上游 Token 时会先登录。不验证 Rex 登录会话或 Telegram 消息送达。"
         footnote="还没有上游 Token 时，测试会用这里的账号登录、把 Token 写入配置，并发出一条登录成功通知。"
       >
+        <CfgNote v-if="native">
+          原生模式下 Forward 和 Rex 不连 MediaHelp，这里的设置用不到；订阅后端切回 MediaHelp
+          时才会用。
+        </CfgNote>
         <FieldInput
           id="forward_mediahelp_base"
           label="MediaHelp 地址"
@@ -369,6 +401,10 @@ async function onTest(): Promise<void> {
           在 Rex 自建服务中选择账号密码模式，使用上方配置的 MediaHelp
           用户名及其密码登录；只绑定一个上游账号。登录成功后自动签发 Bearer 会话。
         </template>
+        <CfgNote v-if="native">
+          原生模式下 Rex 用本项目的管理员账号登录，不用上面的 MediaHelp
+          账号；改了管理员账号或密码以后要在 Rex 重新登录。
+        </CfgNote>
         <FieldTune
           id="forward_rex_session_ttl_days"
           label="Rex 会话有效期"
@@ -651,6 +687,20 @@ async function onTest(): Promise<void> {
 }
 .fwd-up-mark {
   margin-bottom: 6px;
+}
+.fwd-up-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 6px;
+  border-radius: 15px;
+  color: var(--state-success);
+  background: color-mix(in srgb, var(--state-success) 12%, transparent);
+}
+.fwd-up-icon :deep(svg) {
+  width: 22px;
+  height: 22px;
 }
 .fwd-up small {
   font-size: var(--fs-sm);

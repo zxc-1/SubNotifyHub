@@ -70,6 +70,8 @@ const BY_CODE: Record<string, [title: string, action: MediaErrorAction]> = {
   TELEGRAM_LOGIN_INVALID: ['Telegram 登录无效', 'relogin'],
   TELEGRAM_CHALLENGE_EXPIRED: ['Telegram 登录已过期', 'relogin'],
   NOTIFICATION_RECEIPT_UNSUPPORTED: ['这个通知渠道不支持跟踪送达', 'unavailable'],
+  EMBY_UNCONFIGURED: ['还没配置 Emby 地址和 API Key', 'fix_credentials'],
+  EMBY_SYNC_FAILED: ['同步 Emby 失败', 'retry'],
   RAPID_DISABLED: ['秒传没有启用', 'unavailable'],
   UPSTREAM_ERROR: ['上游服务没有完成请求', 'retry'],
   PLAYBACK_UNAVAILABLE: ['播放暂时不可用', 'retry'],
@@ -106,6 +108,12 @@ const FIELD_MESSAGES: Record<string, string> = {
 /** 错误码在表里的说法（订阅的上次结果、批量结果的原因也是错误码）；表里没有就是 null */
 export function codeTitle(code: string): string | null {
   return BY_CODE[code]?.[0] ?? null
+}
+
+/** 一行话说清错误：表里的说法，后端给了更具体的说明就接在后面 */
+export function errorLine(err: unknown): string {
+  const view = describeMediaError(err)
+  return view.message && view.message !== view.title ? `${view.title}：${view.message}` : view.title
 }
 
 export function describeMediaError(err: unknown): MediaErrorView {

@@ -2,7 +2,14 @@
 // 后端：admin/routes_media_cloud_accounts.py、routes_media_directories.py，挂在 /api/media。
 import type { ApiClient } from '@/api/client'
 import { useApi } from '@/composables/useApi'
-import type { BindingView, CloudAccountPatch, CloudAccountView, DirPage } from '@/types/media'
+import type {
+  BindingView,
+  CloudAccountPatch,
+  CloudAccountUsageView,
+  CloudAccountView,
+  CloudProvider,
+  DirPage,
+} from '@/types/media'
 import { createIntent, sendIntent, type WriteIntent } from './request'
 import { MEDIA_API } from './system'
 
@@ -59,6 +66,10 @@ export function rootIdOf(provider: CloudAccountView['provider_id']): string {
   return provider === 'cloud189' ? '-11' : '0'
 }
 
+type AccountRef = Pick<CloudAccountView, 'binding_id' | 'revision'>
+const accountPath = (bindingId: string) =>
+  `${MEDIA_API}/cloud-accounts/${encodeURIComponent(bindingId)}`
+
 export function mediaDirectoriesApi(api: ApiClient) {
   return {
     cloudAccounts: (signal?: AbortSignal) =>
@@ -66,9 +77,53 @@ export function mediaDirectoriesApi(api: ApiClient) {
         signal,
         noCache: true,
       }),
+    /** 账号还被哪些订阅、STRM、自动任务、分享播放用着（删除前列出来） */
+    accountUsage: (bindingId: string, signal?: AbortSignal) =>
+      api.get<CloudAccountUsageView>(`${accountPath(bindingId)}/usage`, undefined, {
+        signal,
+        noCache: true,
+      }),
     directories: (query: DirectoriesQuery, signal?: AbortSignal) =>
       api.get<DirPage>(`${MEDIA_API}/directories`, { ...query }, { signal, noCache: true }),
-    /** 改账号（订阅设置里改每个账号的默认目录）；版本号是账号自己的 revision */
+    /** 添加账号不收凭据：后端用这个网盘唯一的凭据来源核对身份（115 是 CLOUD115_COOKIE，其他是秒传凭据库） */
+    createAccountIntent(provider: CloudProvider, name: string): WriteIntent<CloudAccountView> {
+      return createIntent<CloudAccountView>({
+        method: 'POST',
+        path: `${MEDIA_API}/cloud-accounts`,
+        body: { provider_id: provider, name },
+        description: `添加网盘账号：${name}`,
+      })
+    },
+    verifyAccountIntent(account: AccountRef, label: string): WriteIntent<CloudAccountView> {
+      return createIntent<CloudAccountView>({
+        method: 'POST',
+        path: `${accountPath(account.binding_id)}/verify`,
+        body: { expected_revision: account.revision },
+        description: `核对网盘账号：${label}`,
+      })
+    },
+    defaultAccountIntent(account: AccountRef, label: string): WriteIntent<CloudAccountView> {
+      return createIntent<CloudAccountView>({
+        method: 'POST',
+        path: `${accountPath(account.binding_id)}/set-default`,
+        body: { expected_revision: account.revision },
+        description: `设为默认网盘账号：${label}`,
+      })
+    },
+    /** 还有在用的会回 ACCOUNT_IN_USE；force 照样删（订阅、STRM 会找不到账号） */
+    deleteAccountIntent(
+      account: AccountRef,
+      label: string,
+      force: boolean,
+    ): WriteIntent<CloudAccountView> {
+      const query = `expected_revision=${account.revision}${force ? '&force=true' : ''}`
+      return createIntent<CloudAccountView>({
+        method: 'DELETE',
+        path: `${accountPath(account.binding_id)}?${query}`,
+        description: `删除网盘账号：${label}`,
+      })
+    },
+    /** 改账号（名字、默认目录、停用 / 启用）；版本号是账号自己的 revision */
     accountIntent(
       bindingId: string,
       revision: number,
@@ -77,7 +132,7 @@ export function mediaDirectoriesApi(api: ApiClient) {
     ): WriteIntent<CloudAccountView> {
       return createIntent<CloudAccountView>({
         method: 'PATCH',
-        path: `${MEDIA_API}/cloud-accounts/${encodeURIComponent(bindingId)}`,
+        path: accountPath(bindingId),
         body: { expected_revision: revision, ...changes },
         description,
       })
