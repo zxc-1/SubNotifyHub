@@ -14,6 +14,7 @@ import {
   type SourceOption,
 } from '../subscriptionForm'
 import FileFilterFields from './FileFilterFields.vue'
+import KeywordsInput from './KeywordsInput.vue'
 import PolicyGroupCard from './PolicyGroupCard.vue'
 import QualityPolicy from './QualityPolicy.vue'
 
@@ -45,13 +46,7 @@ function setFiles(patch: Partial<FormDraft['files']>): void {
 }
 
 // ---- 关键词、验链 ----
-const keywordsText = computed(() => d.value.keywords.value.join(', '))
-
-function onKeywords(event: Event): void {
-  const words = (event.target as HTMLInputElement).value
-    .split(/[,，、]/)
-    .map((w) => w.trim())
-    .filter(Boolean)
+function onKeywords(words: string[]): void {
   update({ keywords: { ...d.value.keywords, value: words } })
 }
 
@@ -137,14 +132,13 @@ function setValidation(
       :disabled="disabled"
       @mode="update({ keywords: { ...d.keywords, mode: $event } })"
     >
-      <input
-        class="m-input"
+      <KeywordsInput
         data-field="keywords"
-        :value="keywordsText"
+        :model-value="d.keywords.value"
+        label="搜索关键词"
         :disabled="disabled"
         placeholder="用逗号分开，例如 Breaking Bad, 绝命毒师"
-        aria-label="搜索关键词"
-        @input="onKeywords"
+        @update:model-value="onKeywords"
       />
     </PolicyGroupCard>
 

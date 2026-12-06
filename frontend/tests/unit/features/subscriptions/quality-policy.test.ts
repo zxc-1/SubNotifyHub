@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { defineComponent, h, ref } from 'vue'
 import {
   DEFAULT_FACTORS,
   priorityItems,
@@ -114,6 +115,22 @@ describe('QualityPolicy', () => {
     expect(
       (w.emitted('update:modelValue')!.at(-1)![0] as SubscriptionQuality).excluded_keywords,
     ).toEqual(['720P', 'dv', '预告', '花絮'])
+  })
+
+  it('关键词一栏能接着打逗号（按 v-model 重新渲染时不吞字）', async () => {
+    const quality = ref<SubscriptionQuality>({ ...base, excluded_keywords: ['720P'] })
+    const Host = defineComponent({
+      setup: () => () =>
+        h(QualityPolicy, {
+          modelValue: quality.value,
+          'onUpdate:modelValue': (next: SubscriptionQuality) => (quality.value = next),
+        }),
+    })
+    const input = mount(Host).find<HTMLInputElement>('input[data-field="keywords"]')
+    await input.setValue('预告,')
+    expect(input.element.value).toBe('预告,')
+    await input.setValue('预告, 花絮')
+    expect(quality.value.excluded_keywords).toEqual(['720P', '预告', '花絮'])
   })
 
   it('没开评分时按默认顺序显示；调了顺序就把三张顺序表和六个开关都写上（开关全开）', async () => {
