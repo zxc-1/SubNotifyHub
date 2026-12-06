@@ -65,6 +65,19 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/features/subscriptions/SubscriptionsPage.vue'),
     meta: { title: '订阅', group: 'media' },
   },
+  // 静态路径排在 :id 前面；vue-router 也按静态段优先匹配
+  {
+    path: '/admin/subscriptions/settings',
+    name: 'subscription-settings',
+    component: () => import('@/features/subscriptions/settings/SubscriptionSettingsPage.vue'),
+    meta: { title: '订阅设置', group: 'media' },
+  },
+  {
+    path: '/admin/subscriptions/smart-dirs',
+    name: 'subscription-smart-dirs',
+    component: () => import('@/features/subscriptions/smartDirs/SmartDirsPage.vue'),
+    meta: { title: 'TMDB 智能目录', group: 'media' },
+  },
   {
     path: '/admin/subscriptions/:id',
     name: 'subscription-detail',

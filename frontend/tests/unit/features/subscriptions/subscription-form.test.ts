@@ -58,7 +58,8 @@ describe('新建表单的初始值', () => {
       ['pansou', true],
       ['re0', false],
     ])
-    expect(d.sources.items[2].hint).toContain('全局停用')
+    // 原因码写成中文（搜索来源的原因码不在错误表里）
+    expect(d.sources.items[2].hint).toBe('全局停用：要先登录')
   })
 
   it('默认值里定了来源顺序：按它排、打开；没列到的关着放后面', () => {
@@ -72,6 +73,18 @@ describe('新建表单的初始值', () => {
       ['tg_public', false],
       ['re0', false],
     ])
+  })
+
+  it('顺序里有能力表没列的来源（例如已移除）：照样列出，写明不可用', () => {
+    const d = draftFromDefaults({
+      ...ctx,
+      defaults: makeDefaults({ policy: makePolicy({ search_sources: ['gone', 'pansou'] }) }),
+    })
+    expect(d.sources.items[0]).toMatchObject({
+      id: 'gone',
+      enabled: true,
+      hint: '全局停用：不可用',
+    })
   })
 })
 

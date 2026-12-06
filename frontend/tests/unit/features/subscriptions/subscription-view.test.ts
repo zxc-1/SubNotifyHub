@@ -15,6 +15,7 @@ import {
   reasonText,
   searchSourceLabel,
   sourceValidation,
+  sourceWarningText,
   subscriptionStatus,
   subscriptionTitle,
 } from '@/features/subscriptions/subscriptionView'
@@ -202,6 +203,18 @@ describe('自选来源、搜索预览、批量运行', () => {
     expect(reasonText('REVISION_CONFLICT')).toBe('已被其他操作修改')
     expect(reasonText('SOMETHING_NEW')).toBe('SOMETHING_NEW')
     expect(reasonText(null)).toBeNull()
+  })
+
+  it('保存设置时来源的提醒：来源写中文名，认不出的来源（#第几个）写第几个', () => {
+    expect(sourceWarningText({ source: 'tg_private', code: 'SEARCH_CHANNEL_UNAVAILABLE' })).toBe(
+      'TG 私有频道：频道没配好，跳过了',
+    )
+    expect(sourceWarningText({ source: '#3', code: 'SEARCH_SOURCE_UNSUPPORTED' })).toBe(
+      '第 3 个来源：不支持这个来源，跳过了',
+    )
+    expect(sourceWarningText({ source: 'nullbr', code: 'SOURCE_REMOVED' })).toBe(
+      'nullbr：来源已移除',
+    )
   })
 
   it('候选的决定写中文；搜索来源按后端的 id 写中文名', () => {

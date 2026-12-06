@@ -57,6 +57,47 @@ describe('订阅详情的顶部', () => {
     expect(w.find('[data-test="warnings"]').text()).toContain('没有可用的搜索来源')
   })
 
+  it('有海报、背景图（#351）时用图，加载失败退回取色底板；有年份写在类型旁边', async () => {
+    const w = mount(SubscriptionHero, {
+      props: {
+        sub: makeSubscription({
+          poster_url: '/poster_cache/tmdb/bb.jpg',
+          backdrop_url: 'https://image.tmdb.org/t/p/original/bd.jpg',
+          year: 2008,
+        }),
+        now: NOW,
+        bindingLabel: null,
+      },
+    })
+    expect(w.find('img[data-test="poster"]').attributes('src')).toBe('/poster_cache/tmdb/bb.jpg')
+    expect(w.find('img[data-test="backdrop"]').attributes('src')).toBe(
+      'https://image.tmdb.org/t/p/original/bd.jpg',
+    )
+    expect(w.find('[data-test="year"]').text()).toBe('2008')
+    await w.find('img[data-test="poster"]').trigger('error')
+    await w.find('img[data-test="backdrop"]').trigger('error')
+    expect(w.find('img[data-test="poster"]').exists()).toBe(false)
+    expect(w.find('img[data-test="backdrop"]').exists()).toBe(false)
+    expect(w.find('.sh-plate').text()).toBe('绝')
+    await w.setProps({
+      sub: makeSubscription({
+        poster_url: '/poster_cache/tmdb/new.jpg',
+        backdrop_url: '/poster_cache/tmdb/new-bd.jpg',
+      }),
+    })
+    expect(w.find('img[data-test="poster"]').attributes('src')).toBe('/poster_cache/tmdb/new.jpg')
+    expect(w.find('img[data-test="backdrop"]').attributes('src')).toBe(
+      '/poster_cache/tmdb/new-bd.jpg',
+    )
+
+    const plain = mount(SubscriptionHero, {
+      props: { sub: makeSubscription(), now: NOW, bindingLabel: null },
+    })
+    expect(plain.find('img[data-test="poster"]').exists()).toBe(false)
+    expect(plain.find('img[data-test="backdrop"]').exists()).toBe(false)
+    expect(plain.find('[data-test="year"]').exists()).toBe(false)
+  })
+
   it('电影写「已保存」；归档的写明不再运行', () => {
     const w = mount(SubscriptionHero, {
       props: {

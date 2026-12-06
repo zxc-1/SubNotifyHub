@@ -133,9 +133,19 @@ export function lastRunText(
   return parts.length > 0 ? parts.join(' · ') : null
 }
 
-/** 订阅还没有海报（B9）时的底色：按 TMDB ID 取色相（黄金角），同一部每次一样 */
+/** 没有海报（或海报加载失败）时的底色：按 TMDB ID 取色相（黄金角），同一部每次一样 */
 export function posterHue(tmdbId: number): number {
   return Math.round(Math.abs(tmdbId) * 137.508) % 360
+}
+
+/**
+ * 后端给的海报、背景图地址（#351）：本机海报缓存 `/poster_cache/…` 或 TMDB 原图。
+ * 只认站内路径（不认 `//` 开头的跨站写法）和 http(s)，其余当没有。
+ */
+export function artworkUrl(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null
+  if (value.startsWith('/') && !value.startsWith('//')) return value
+  return /^https?:\/\//i.test(value) ? value : null
 }
 
 export interface BatchFailure {
@@ -280,6 +290,9 @@ const REASONS: Record<string, string> = {
   CRAWLER_POOL_UNAVAILABLE: '采集库不可用',
   SOURCE_DISABLED: '来源已关闭',
   SOURCE_REMOVED: '来源已移除',
+  // 保存订阅设置时的来源提醒（application/usecases/subscription_entrypoints.py 的 normalize_legacy_search）
+  SEARCH_CHANNEL_UNAVAILABLE: '频道没配好，跳过了',
+  SEARCH_SOURCE_UNSUPPORTED: '不支持这个来源，跳过了',
   UPSTREAM_TIMEOUT: '上游超时',
   SOURCE_REVISION_CHANGED: '核验期间链接被改过',
   // 候选
@@ -340,6 +353,13 @@ const SEARCH_SOURCES: Record<string, string> = {
 
 export function searchSourceLabel(id: string): string {
   return SEARCH_SOURCES[id] ?? id
+}
+
+/** PATCH /config 改了搜索来源时的 warnings[]：source 是来源 ID，认不出的来源写成「#第几个」 */
+export function sourceWarningText(warning: { source: string; code: string }): string {
+  const position = /^#(\d+)$/.exec(warning.source)
+  const source = position ? `第 ${position[1]} 个来源` : searchSourceLabel(warning.source)
+  return `${source}：${reasonText(warning.code)}`
 }
 
 const BATCH_RUN: Record<string, Labeled> = {

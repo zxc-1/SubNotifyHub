@@ -101,7 +101,7 @@ describe('TopBar · 主导航', () => {
     wrapper.unmount()
   })
 
-  it('原生订阅可用时「媒体」默认进订阅；命令面板多「打开订阅」「新建订阅」「运行全部启用的订阅」', async () => {
+  it('原生订阅可用时「媒体」默认进订阅；命令面板多打开订阅 / 设置 / 智能目录、新建订阅、运行全部', async () => {
     capabilities.mockResolvedValue({
       enabled: true,
       subscription_backend: 'native',
@@ -111,14 +111,19 @@ describe('TopBar · 主导航', () => {
     const media = wrapper.findAll('#mainNav a').find((a) => a.text() === '媒体')
     expect(media?.attributes('href')).toBe('/admin/subscriptions')
     const ids = registered.map((c) => c.id)
-    expect(ids).toEqual(
-      expect.arrayContaining(['go-subscriptions', 'new-subscription', 'run-all-subscriptions']),
-    )
-    registered.find((c) => c.id === 'go-subscriptions')?.action()
-    registered.find((c) => c.id === 'new-subscription')?.action()
-    registered.find((c) => c.id === 'run-all-subscriptions')?.action()
+    const commands = [
+      'go-subscriptions',
+      'go-subscription-settings',
+      'go-smart-dirs',
+      'new-subscription',
+      'run-all-subscriptions',
+    ]
+    expect(ids).toEqual(expect.arrayContaining(commands))
+    for (const id of commands) registered.find((c) => c.id === id)?.action()
     expect(push.mock.calls.map(([to]) => to)).toEqual([
       '/admin/subscriptions',
+      '/admin/subscriptions/settings',
+      '/admin/subscriptions/smart-dirs',
       '/admin/subscriptions?new=1',
       '/admin/subscriptions?runAll=1',
     ])
@@ -126,7 +131,7 @@ describe('TopBar · 主导航', () => {
     expect(unregister).toHaveBeenCalledTimes(2)
   })
 
-  it('订阅仍由 MediaHelp 管理时只给「打开订阅」；没有原生订阅时都不给、「媒体」进重复清理', async () => {
+  it('订阅仍由 MediaHelp 管理时只给三个打开的入口；没有原生订阅时都不给、「媒体」进重复清理', async () => {
     capabilities.mockResolvedValue({
       enabled: true,
       subscription_backend: 'mediahelp',
@@ -134,7 +139,10 @@ describe('TopBar · 主导航', () => {
     })
     const wrapper = await mountTopBar()
     const ids = registered.map((c) => c.id)
-    expect(ids).toContain('go-subscriptions')
+    // 订阅归 MediaHelp 管时设置只读、智能目录照样能改，两个入口都留着
+    expect(ids).toEqual(
+      expect.arrayContaining(['go-subscriptions', 'go-subscription-settings', 'go-smart-dirs']),
+    )
     expect(ids).not.toContain('new-subscription')
     expect(ids).not.toContain('run-all-subscriptions')
     wrapper.unmount()

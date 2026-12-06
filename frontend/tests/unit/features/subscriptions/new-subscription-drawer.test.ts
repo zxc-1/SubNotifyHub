@@ -247,6 +247,23 @@ describe('新建订阅抽屉', () => {
     expect(v.find('[data-test="submit-error"]').text()).toContain('填写的内容不符合要求')
   })
 
+  it('作品卡片和选中的作品优先用后端给的海报地址（poster_url，#351）', async () => {
+    api.catalogSearch.mockResolvedValueOnce({
+      items: [makeCatalogTitle({ poster_url: '/poster_cache/tmdb/bb.jpg' })],
+      next_cursor: null,
+      total: null,
+    })
+    api.catalogTitle.mockResolvedValueOnce(
+      makeCatalogTitle({ poster_url: '/poster_cache/tmdb/bb.jpg' }),
+    )
+    const w = await open()
+    await search(w, '绝命毒师')
+    expect(w.find('[data-work="tv:1396"] img').attributes('src')).toBe('/poster_cache/tmdb/bb.jpg')
+    await w.find('[data-work="tv:1396"]').trigger('click')
+    await flushPromises()
+    expect(w.find('.nsd-picked img').attributes('src')).toBe('/poster_cache/tmdb/bb.jpg')
+  })
+
   it('搜索出错（如 TMDB 没配置）写「搜索失败」和原因，不和「没搜到」混在一起；再搜一次成功就收掉', async () => {
     // 对临时库真后端：没配 TMDB 时 /catalog/search 回 502 UPSTREAM_ERROR（integrations/media_workflows/tmdb.py）
     api.catalogSearch.mockRejectedValueOnce(

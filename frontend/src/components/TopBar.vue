@@ -79,7 +79,7 @@ onBeforeUnmount(() => {
   offTasksCommand?.()
   offTasksCommand = null
 })
-// 原生订阅可用时：「打开订阅」；订阅不归 MediaHelp 管时再加「新建订阅」「运行全部启用的订阅」（到订阅页再确认）
+// 原生订阅可用时：「打开订阅」「订阅设置」「TMDB 智能目录」；订阅不归 MediaHelp 管时再加「新建订阅」「运行全部启用的订阅」（到订阅页再确认）
 let offSubscriptionCommands: (() => void) | null = null
 watch(
   () => [subscriptionsReady.value, mediaCaps.subscriptionBackend] as const,
@@ -96,6 +96,22 @@ watch(
         icon: 'tv',
         scope: 'global',
         action: go('/admin/subscriptions'),
+      },
+      {
+        id: 'go-subscription-settings',
+        title: '订阅设置',
+        group: '导航',
+        icon: 'settings',
+        scope: 'global',
+        action: go('/admin/subscriptions/settings'),
+      },
+      {
+        id: 'go-smart-dirs',
+        title: 'TMDB 智能目录',
+        group: '导航',
+        icon: 'folder',
+        scope: 'global',
+        action: go('/admin/subscriptions/smart-dirs'),
       },
       ...(backend === 'mediahelp'
         ? []

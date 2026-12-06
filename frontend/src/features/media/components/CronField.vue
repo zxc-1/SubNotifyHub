@@ -21,8 +21,10 @@ const props = withDefaults(
     timezone?: string
     label?: string
     disabled?: boolean
+    /** 默认值这类不会自己运行的地方不写下次运行 */
+    hideNext?: boolean
   }>(),
-  { nextRunAt: null, timezone: undefined, label: '定时', disabled: false },
+  { nextRunAt: null, timezone: undefined, label: '定时', disabled: false, hideNext: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [cron: string] }>()
 
@@ -102,7 +104,7 @@ function onRaw(event: Event): void {
       />
     </div>
     <p v-if="error" class="cron-error" role="alert">{{ error }}</p>
-    <p class="cron-next" data-test="cron-next">{{ nextText }}</p>
+    <p v-if="!hideNext" class="cron-next" data-test="cron-next">{{ nextText }}</p>
   </div>
 </template>
 

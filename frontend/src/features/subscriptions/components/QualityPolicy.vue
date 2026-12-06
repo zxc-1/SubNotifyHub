@@ -19,6 +19,7 @@ import {
   type QualityComponent,
   type ScoringFactor,
 } from '../qualityPolicy'
+import KeywordsInput from './KeywordsInput.vue'
 
 const props = withDefaults(defineProps<{ modelValue: SubscriptionQuality; disabled?: boolean }>(), {
   disabled: false,
@@ -44,9 +45,7 @@ const PRIORITY_FIELD: Record<QualityComponent, keyof LegacyQualityScoring> = {
 }
 
 const legacy = computed(() => props.modelValue.legacy_scoring ?? null)
-const keywordsText = computed(() =>
-  splitExclusions(props.modelValue.excluded_keywords).keywords.join(', '),
-)
+const plainKeywords = computed(() => splitExclusions(props.modelValue.excluded_keywords).keywords)
 const factors = computed(() => fullFactors(legacy.value?.scoring_factors))
 
 function orderOf(component: QualityComponent): ToggleItem[] {
@@ -83,11 +82,7 @@ function onExclude(label: string): void {
   update({ excluded_keywords: toggleExclusion(props.modelValue.excluded_keywords, label) })
 }
 
-function onKeywords(event: Event): void {
-  const plain = (event.target as HTMLInputElement).value
-    .split(/[,，、]/)
-    .map((k) => k.trim())
-    .filter(Boolean)
+function onKeywords(plain: string[]): void {
   update({ excluded_keywords: replaceKeywords(props.modelValue.excluded_keywords, plain) })
 }
 
@@ -142,13 +137,13 @@ function onFactor(key: ScoringFactor, event: Event): void {
       </div>
       <label class="qp-keywords">
         <span class="qp-sub">关键词</span>
-        <input
-          class="m-input"
+        <KeywordsInput
           data-field="keywords"
-          :value="keywordsText"
+          :model-value="plainKeywords"
+          label="排除的关键词"
           :disabled="disabled"
           placeholder="例如 预告, 花絮（用逗号分开）"
-          @input="onKeywords"
+          @update:model-value="onKeywords"
         />
       </label>
     </div>

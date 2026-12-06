@@ -1,8 +1,10 @@
 import { test, expect } from '@playwright/test'
 import { authAndMock, buttonsCoveredByToastClose, waitForEnterTransition } from './helpers'
-import { mockNativeMedia } from './media-helpers'
+import { defaultConfig, mockNativeMedia } from './media-helpers'
 import { mockSubscriptions } from './subscription-helpers'
 import { makeJob } from '../fixtures/media/jobs'
+import { makeMediaConfig } from '../fixtures/media/settings'
+import type { ConfigView } from '../../src/types/media'
 import {
   makeCandidate,
   makeItem,
@@ -450,6 +452,40 @@ test.describe('task center on phones', () => {
 })
 
 test.describe('subscriptions on phones', () => {
+  test('订阅设置和 TMDB 智能目录在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
+    await authAndMock(page)
+    const media = await mockNativeMedia(page)
+    media.config = {
+      ...defaultConfig(),
+      values: { ...defaultConfig().values, ...makeMediaConfig() },
+    } as ConfigView
+    media.smartDirs = {
+      日韩剧: {
+        media_types: ['tv'],
+        path: '剧集/日韩/一个很长很长的目录名字用来看会不会撑破屏幕',
+        priority: 1,
+        conditions: { origin_country: 'JP,KR', title_keyword: '剧场版,特别篇,总集篇' },
+      },
+    }
+    await mockSubscriptions(page)
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/subscriptions/settings', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-section="cleanup"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/subscriptions/smart-dirs', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('[data-rule="日韩剧"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await page.locator('[data-rule="日韩剧"] [data-action="edit"]').click()
+    await expect(page.locator('[data-test="smart-dir-editor"]')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await expect(page.locator('[data-action="save-rule"]')).toBeInViewport()
+  })
+
   test('订阅列表、详情和编辑在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
     await authAndMock(page)
     await mockNativeMedia(page)

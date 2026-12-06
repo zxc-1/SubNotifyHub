@@ -48,6 +48,29 @@ describe('SubscriptionCard', () => {
     const plate = w.find('[data-test="plate"]')
     expect(plate.text()).toBe('绝')
     expect(w.find('.sc-poster').attributes('style')).toContain(`--sc-hue: ${posterHue(1396)}`)
+    expect(w.find('[data-test="poster"]').exists()).toBe(false)
+  })
+
+  it('有海报（poster_url，#351）时盖在底板上；图加载失败退回底板；有年份写年份', async () => {
+    const w = card({
+      sub: makeSubscription({ poster_url: '/poster_cache/tmdb/bb.jpg', year: 2008 }),
+    })
+    const img = w.find('img[data-test="poster"]')
+    expect(img.attributes('src')).toBe('/poster_cache/tmdb/bb.jpg')
+    expect(img.attributes('alt')).toBe('')
+    expect(img.attributes('loading')).toBe('lazy')
+    expect(w.find('.sc-poster').classes()).toContain('has-image')
+    expect(w.find('.sc-meta').text()).toContain('2008')
+    await img.trigger('error')
+    expect(w.find('img[data-test="poster"]').exists()).toBe(false)
+    expect(w.find('.sc-poster').classes()).not.toContain('has-image')
+    expect(w.find('[data-test="plate"]').text()).toBe('绝')
+    // 换了海报地址（下一轮运行读到新图）就再试一次
+    await w.setProps({ sub: makeSubscription({ poster_url: '/poster_cache/tmdb/new.jpg' }) })
+    expect(w.find('img[data-test="poster"]').attributes('src')).toBe('/poster_cache/tmdb/new.jpg')
+    // 认不出的地址不用
+    const bad = card({ sub: makeSubscription({ poster_url: 'javascript:alert(1)' }) })
+    expect(bad.find('img[data-test="poster"]').exists()).toBe(false)
   })
 
   it('最新一轮还没结束时在海报上显示任务状态；结束了不显示', () => {

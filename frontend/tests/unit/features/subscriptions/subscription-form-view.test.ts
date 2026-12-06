@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { defineComponent, h, ref } from 'vue'
 import PolicyGroups from '@/features/subscriptions/components/PolicyGroups.vue'
 import SubscriptionForm from '@/features/subscriptions/components/SubscriptionForm.vue'
 import {
@@ -172,5 +173,50 @@ describe('PolicyGroups', () => {
     expect(Number.isNaN(last(w).validation.max_attempted)).toBe(true)
     await w.find('[data-field="interval_seconds"]').setValue('0.5')
     expect(last(w).validation.interval_seconds).toBe(0.5)
+  })
+
+  it('验链间隔能一个字一个字打 0.5；填错时输入框留着原样（不显示 NaN）', async () => {
+    const draft = ref<FormDraft>(draftFromDefaults(ctx))
+    draft.value.validation.mode = 'custom'
+    const Host = defineComponent({
+      setup: () => () =>
+        h(PolicyGroups, {
+          modelValue: draft.value,
+          defaults: ctx.defaults.policy,
+          sources: ctx.sources,
+          extensions: EXTENSIONS,
+          'onUpdate:modelValue': (next: FormDraft) => (draft.value = next),
+        }),
+    })
+    const w = mount(Host)
+    const gap = w.find<HTMLInputElement>('input[data-field="interval_seconds"]')
+    await gap.setValue('0.')
+    expect(gap.element.value).toBe('0.')
+    await gap.setValue('0.5')
+    expect(draft.value.validation.interval_seconds).toBe(0.5)
+    const tries = w.find<HTMLInputElement>('input[data-field="max_attempted"]')
+    await tries.setValue('.')
+    expect(tries.element.value).toBe('.')
+    expect(Number.isNaN(draft.value.validation.max_attempted)).toBe(true)
+  })
+
+  it('搜索关键词能接着打逗号（按 v-model 重新渲染时不吞字）', async () => {
+    const draft = ref<FormDraft>(draftFromDefaults(ctx))
+    draft.value.keywords.mode = 'custom'
+    const Host = defineComponent({
+      setup: () => () =>
+        h(PolicyGroups, {
+          modelValue: draft.value,
+          defaults: ctx.defaults.policy,
+          sources: ctx.sources,
+          extensions: EXTENSIONS,
+          'onUpdate:modelValue': (next: FormDraft) => (draft.value = next),
+        }),
+    })
+    const input = mount(Host).find<HTMLInputElement>('input[data-field="keywords"]')
+    await input.setValue('Breaking Bad,')
+    expect(input.element.value).toBe('Breaking Bad,')
+    await input.setValue('Breaking Bad, 绝命毒师')
+    expect(draft.value.keywords.value).toEqual(['Breaking Bad', '绝命毒师'])
   })
 })

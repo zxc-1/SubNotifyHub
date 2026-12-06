@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // features/subscriptions/components/SubscriptionCard.vue —— 订阅海报墙的一张卡（设计 6.2）
-// 海报区：订阅还没有海报字段（B9），先用按 TMDB ID 取色的底板 + 片名第一个字；左上是来源，
-// 右上是进度环，最新一轮还没结束时底部显示任务状态。下面：名称、状态 · 类型、进度（STRM、待核实）、
-// 下次和上次运行。平时整张卡是去详情的链接；批量模式下变成勾选按钮，不跳详情。
-import { computed } from 'vue'
+// 海报区：有海报（poster_url，#351）时用图，没有或加载失败时用按 TMDB ID 取色的底板 + 片名第一个字；
+// 左上是来源，右上是进度环，最新一轮还没结束时底部显示任务状态。下面：名称、状态 · 年份 · 类型、
+// 进度（STRM、待核实）、下次和上次运行。平时整张卡是去详情的链接；批量模式下变成勾选按钮，不跳详情。
+import { computed, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import type { SubscriptionView } from '@/types/media'
 import {
+  artworkUrl,
   lastRunText,
   liveRun,
   nextRunText,
@@ -36,6 +37,15 @@ const progress = computed(() => progressView(props.sub))
 const live = computed(() => liveRun(props.sub))
 const isTv = computed(() => props.sub.media_type === 'tv')
 const initial = computed(() => Array.from(title.value.trim())[0] ?? '?')
+const posterFailed = ref(false)
+watch(
+  () => props.sub.poster_url,
+  () => {
+    posterFailed.value = false
+  },
+)
+const poster = computed(() => (posterFailed.value ? null : artworkUrl(props.sub.poster_url)))
+const year = computed(() => (typeof props.sub.year === 'number' ? props.sub.year : null))
 const nextLine = computed(() => {
   const text = nextRunText(props.sub, props.now)
   return props.sub.lifecycle === 'active' ? `下次 ${text}` : text
@@ -68,8 +78,23 @@ function onClick(): void {
     :data-subscription="sub.subscription_id"
     @click="onClick"
   >
-    <div class="sc-poster" :style="{ '--sc-hue': String(posterHue(sub.tmdb_id)) }">
+    <div
+      class="sc-poster"
+      :class="{ 'has-image': poster }"
+      :style="{ '--sc-hue': String(posterHue(sub.tmdb_id)) }"
+    >
       <span class="sc-plate" data-test="plate" aria-hidden="true">{{ initial }}</span>
+      <img
+        v-if="poster"
+        class="sc-img"
+        data-test="poster"
+        :src="poster"
+        alt=""
+        loading="lazy"
+        decoding="async"
+        referrerpolicy="no-referrer"
+        @error="posterFailed = true"
+      />
       <Icon class="sc-type" :name="isTv ? 'tv' : 'film'" :size="14" />
       <span v-if="selectable" class="sc-check" aria-hidden="true">
         <Icon name="check" :size="14" :stroke-width="3" />
@@ -87,6 +112,10 @@ function onClick(): void {
           status.label
         }}</span>
         <span aria-hidden="true">·</span>
+        <template v-if="year">
+          <span class="m-num" data-test="year">{{ year }}</span>
+          <span aria-hidden="true">·</span>
+        </template>
         <span>{{ isTv ? '剧集' : '电影' }}</span>
       </p>
       <p class="sc-progress m-num">
@@ -151,6 +180,20 @@ function onClick(): void {
 }
 .sc.is-interactive:hover .sc-plate {
   transform: scale(1.06);
+}
+.sc-poster.has-image .sc-plate {
+  visibility: hidden;
+}
+.sc-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.5s var(--easing);
+}
+.sc.is-interactive:hover .sc-img {
+  transform: scale(1.04);
 }
 .sc-type {
   position: absolute;

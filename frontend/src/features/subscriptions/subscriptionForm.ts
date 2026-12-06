@@ -7,7 +7,6 @@
 // 后端只能整组切回默认（发 null），带点的子字段不能单独切回，所以这几组都按整组处理：
 // 新建时跟随默认的不发、自定义的发整组；编辑时只发改了的分组，切回默认发 null，自定义发整组。
 // 不可继承的（生成 STRM、继续追更、追齐后暂停、整理）直接发值。
-import { codeTitle } from '@/api/media/errors'
 import { bytesLabel } from '@/features/media/byteSize'
 import type { ToggleItem } from '@/features/media/components/OrderedToggleList.vue'
 import type { TriValue } from '@/features/media/components/TriState.vue'
@@ -23,7 +22,7 @@ import type {
   SubscriptionView,
 } from '@/types/media'
 import type { Selection } from './selection'
-import { searchSourceLabel } from './subscriptionView'
+import { reasonText, searchSourceLabel } from './subscriptionView'
 
 export interface SourceOption {
   id: string
@@ -151,7 +150,7 @@ export function sourceItems(
   sources: SourceOption[],
 ): ToggleItem[] {
   const hint = (s: SourceOption) =>
-    s.available ? null : `全局停用：${(s.reason && codeTitle(s.reason)) ?? s.reason ?? '不可用'}`
+    s.available ? null : `全局停用：${reasonText(s.reason) ?? '不可用'}`
   const item = (s: SourceOption, enabled: boolean): ToggleItem => ({
     id: s.id,
     label: searchSourceLabel(s.id),

@@ -8,7 +8,14 @@ import { useRoute } from 'vue-router'
 import { useMediaCapabilities } from '@/stores/mediaCapabilities'
 import { useMediaActivity } from '../useMediaActivity'
 import { useMediaJobActivity } from '../useMediaJobActivity'
-import { hotlistPages, shellGroup, shellModules, taskCenterPages, type NavItem } from '../mediaNav'
+import {
+  hotlistPages,
+  shellGroup,
+  shellModules,
+  subscriptionPages,
+  taskCenterPages,
+  type NavItem,
+} from '../mediaNav'
 import '../media.css'
 
 interface Props {
@@ -71,7 +78,8 @@ const tabsLabel = computed(() => {
   return group.value === 'tasks' ? '任务' : '媒体'
 })
 
-// 二级分段：热榜三个子页；任务中心（只在原生可用时存在）的调度台 / 投递记录
+// 二级分段：热榜三个子页；任务中心（只在原生可用时存在）的调度台 / 投递记录 / 设置；
+// 原生订阅的列表和设置（详情页不显示）
 const subnav = computed(() => {
   if (route.path.startsWith('/admin/hotlist'))
     return {
@@ -80,6 +88,9 @@ const subnav = computed(() => {
     }
   if (native.value && route.path.startsWith('/admin/tasks'))
     return { pages: taskCenterPages(), label: '任务中心子页面' }
+  const subs = subscriptionPages()
+  if (subscriptions.value && subs.some((p) => p.match(route.path)))
+    return { pages: subs, label: '订阅子页面' }
   return null
 })
 const isCurrent = (item: NavItem) => item.match(route.path)
