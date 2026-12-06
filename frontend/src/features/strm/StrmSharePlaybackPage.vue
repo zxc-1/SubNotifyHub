@@ -1,8 +1,11 @@
 <script setup lang="ts">
-// features/strm/StrmSharePlaybackPage.vue —— STRM 的一个子页，内容在后面的任务里加
+// features/strm/StrmSharePlaybackPage.vue —— STRM 分享播放页（/admin/strm/share-playback）
 import StrmGate from './components/StrmGate.vue'
+import StrmSharePlayback from './components/StrmSharePlayback.vue'
 </script>
 
 <template>
-  <StrmGate />
+  <StrmGate>
+    <StrmSharePlayback />
+  </StrmGate>
 </template>

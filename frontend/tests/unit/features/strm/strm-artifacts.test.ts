@@ -161,6 +161,21 @@ describe('STRM 产物', () => {
     expect(w.find('.m-load-more button').exists()).toBe(false)
   })
 
+  it('正在加载更多时换了筛选：旧筛选的下一页不追加', async () => {
+    let slow: (v: unknown) => void = () => undefined
+    api.artifacts.mockResolvedValueOnce(page([A1], 2, 'a1'))
+    const w = await mountAt()
+    api.artifacts
+      .mockImplementationOnce(() => new Promise((resolve) => (slow = resolve)))
+      .mockResolvedValueOnce(page([A3], 1))
+    await w.find('.m-load-more button').trigger('click')
+    await select(w, 'state').setValue('planned')
+    await flushPromises()
+    slow(page([A2], 2))
+    await flushPromises()
+    expect(w.findAll('[data-artifact]').map((n) => n.attributes('data-artifact'))).toEqual(['a3'])
+  })
+
   it('筛选换得快：只显示最后一次的结果', async () => {
     let slow: (v: unknown) => void = () => undefined
     const w = await mountAt()

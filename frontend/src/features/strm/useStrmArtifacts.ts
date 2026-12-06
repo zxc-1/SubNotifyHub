@@ -65,6 +65,8 @@ export function useStrmArtifacts(initial: ArtifactFilter) {
   const tasks = shallowRef<StrmTaskView[]>([])
   const profiles = shallowRef<StrmProfileView[]>([])
   let controller: AbortController | null = null
+  /** 加载更多也会被换筛选打断：旧筛选的下一页不追加到新列表 */
+  let moreController: AbortController | null = null
 
   const profileOptions = computed<ProfileOption[]>(() => {
     const out: ProfileOption[] = []
@@ -114,6 +116,9 @@ export function useStrmArtifacts(initial: ArtifactFilter) {
   /** 按现在的筛选从头读；换得快时只认最后一次 */
   async function load(): Promise<void> {
     controller?.abort('superseded')
+    moreController?.abort('superseded')
+    moreController = null
+    loadingMore.value = false
     const request = new AbortController()
     controller = request
     loading.value = true
@@ -137,16 +142,23 @@ export function useStrmArtifacts(initial: ArtifactFilter) {
 
   async function more(): Promise<void> {
     if (!cursor.value || loadingMore.value || loading.value) return
+    const request = new AbortController()
+    moreController = request
     loadingMore.value = true
     try {
-      const view = await api.artifacts(query({ cursor: cursor.value }))
+      const view = await api.artifacts(query({ cursor: cursor.value }), request.signal)
+      if (moreController !== request) return
       items.value = [...items.value, ...view.items]
       total.value = view.total ?? total.value
       cursor.value = view.next_cursor ?? null
     } catch (err) {
+      if (moreController !== request || err instanceof AbortError) return
       toast.error(`没读到更多：${errorText(err)}`)
     } finally {
-      loadingMore.value = false
+      if (moreController === request) {
+        loadingMore.value = false
+        moreController = null
+      }
     }
   }
 
