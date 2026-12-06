@@ -182,9 +182,15 @@ const shareReason = computed(() => {
 }
 .ssp-filter {
   display: flex;
+  flex: 1 1 180px;
   flex-direction: column;
   gap: 4px;
-  min-width: 180px;
+  min-width: 0;
+}
+.ssp-filter .m-select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .ssp-label {
   font-size: var(--fs-xs);

@@ -180,12 +180,21 @@ const canRotate = (a: StrmArtifactView) => ROTATABLE.includes(a.state)
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 .sa-filter {
   display: flex;
+  flex: 1 1 180px;
   flex-direction: column;
   gap: 4px;
-  min-width: 180px;
+  min-width: 0;
+}
+/* 下拉框默认按最长的选项撑宽（任务名长时会撑出屏幕），跟着格子走 */
+.sa-filter .m-select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 .sa-label {
   font-size: var(--fs-xs);
