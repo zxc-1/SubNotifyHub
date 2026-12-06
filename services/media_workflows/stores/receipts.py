@@ -1,7 +1,6 @@
 """Durable intent before dispatch and independently verifiable operation outcomes."""
 
 import json
-import time
 
 from domain.media_workflows.errors import MediaWorkflowError
 from domain.media_workflows.models import CommandContext, JobClaim
@@ -39,7 +38,7 @@ class ReceiptStore:
                 intent.get("binding_id") or intent.get("target_binding_id"),
                 request_digest,
                 data,
-                time.time_ns() // 1_000_000,
+                self.jobs.clock(),
             ),
         )
         return "prepared"
@@ -87,7 +86,7 @@ class ReceiptStore:
                 return
             if row["state"] not in allowed:
                 raise MediaWorkflowError("INVALID_STATE", "操作已派发或结束，请根据原始回执核验")
-            now = time.time_ns() // 1_000_000
+            now = self.jobs.clock()
             await tx.execute("UPDATE mw_operation_receipts SET state=?,receipt_json=?,updated_at_ms=? WHERE operation_key=?", (state, encoded, now, key))
             context = CommandContext(
                 **{k: job[k] for k in ("actor_key", "origin", "trace_id", "request_id", "backend_instance_id", "parent_trace_id", "parent_span_id")}

@@ -17,6 +17,7 @@ ERROR_MESSAGES: dict[str, str] = {
     "ACCOUNT_IN_USE": "这个账号还有任务或播放授权在用",
     "ACTION_NOT_SUPPORTED": "这个网盘或来源不支持这个操作",
     "BINDING_BUSY": "这个网盘账号正被其他任务占用，稍后会再试",
+    "CLOUD_PATH_BUSY": "要动的位置还有别的操作结果没核实，核实后会再试",
     "CREDENTIAL_UNAVAILABLE": "缺少可用的凭据，请先验证或补全账号",
     "PROVIDER_RATE_LIMITED": "网盘请求太频繁，稍后会再试",
     "SESSION_IDENTITY_CHANGED": "授权的账号已经变了",

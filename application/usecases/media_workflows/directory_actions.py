@@ -13,6 +13,7 @@ from ports.media_workflows.drive import MediaDrivePort
 from services.media_workflows.db import SqlTransaction
 from services.media_workflows.directory_action_models import MAX_TREE_ENTRIES, ConfirmDirectoryPreview, DirectoryPreviewRequest
 from services.media_workflows.jobs.registry import JobExecution, JobOutcome
+from services.media_workflows.library.footprints import BUSY_WAIT_MS, Footprint, UnreadablePaths, blocking_operation_in, directory_action_keys, plan_keys
 from services.media_workflows.library.planner import cloud_identity, name_key
 from services.media_workflows.library.verification import directory_entries
 from services.media_workflows.stores.idempotency import IdempotencyStore
@@ -110,8 +111,8 @@ class DirectoryActions:
         if "preview" in payload:
             return JobOutcome("succeeded", await self._build(DirectoryPreviewRequest.model_validate(payload["preview"])))
         plan = payload["plan"]
-        if not await self._reserve(execution, plan["binding_id"]):
-            return JobOutcome("waiting_retry", available_at_ms=self.jobs.clock() + 5_000, code="BINDING_BUSY")
+        if (busy := await self._reserve(execution, plan)) is not None:
+            return JobOutcome("waiting_retry", available_at_ms=self.jobs.clock() + BUSY_WAIT_MS[busy], code=busy)
         await self._verify_binding(plan["binding_id"])
         return await self._execute(execution, plan)
 
@@ -250,22 +251,30 @@ class DirectoryActions:
         if any(name_key(entry.name) == name_key(after["name"]) and (rename_source is None or entry.file_id != rename_source.file_id) for entry in siblings):
             raise MediaWorkflowError("PATH_CONFLICT", "目标目录已存在同名条目")
 
-    async def _reserve(self, execution: JobExecution, binding: str) -> bool:
-        claim = execution.claim
+    @staticmethod
+    def _plan_keys(plan: dict) -> Footprint | None:
+        try:
+            return plan_keys(directory_action_keys(plan["operation"], item["before"], item["after"], plan["source_tree"]) for item in plan["actions"])
+        except UnreadablePaths:
+            return None
+
+    async def _reserve(self, execution: JobExecution, plan: dict) -> str | None:
+        """Hold the account for this plan; otherwise the code of what holds it back."""
+        claim, binding = execution.claim, plan["binding_id"]
         async with self.db.transaction() as tx:
             await self.jobs.assert_fence(tx, claim, for_dispatch=True)
             busy = await tx.fetchone(
                 """SELECT 1 FROM mw_job_steps s JOIN mw_jobs j ON j.job_id=s.job_id
                    WHERE s.step_key=? AND json_extract(s.checkpoint_json,'$.binding_id')=?
-                     AND j.state IN ('running','reconciling','cancel_requested') AND j.lease_until_ms>? AND j.job_id<>?
-                   UNION ALL SELECT 1 FROM mw_operation_receipts
-                   WHERE binding_id=? AND job_id<>? AND state IN ('dispatched','unknown') LIMIT 1""",
-                (_BINDING_STEP, binding, self.jobs.clock(), claim.job_id, binding, claim.job_id),
+                     AND j.state IN ('running','reconciling','cancel_requested') AND j.lease_until_ms>? AND j.job_id<>? LIMIT 1""",
+                (_BINDING_STEP, binding, self.jobs.clock(), claim.job_id),
             )
             if busy is not None:
-                return False
+                return "BINDING_BUSY"
+            if await blocking_operation_in(tx, binding, claim.job_id, self._plan_keys(plan)) is not None:
+                return "CLOUD_PATH_BUSY"
             await self.jobs.checkpoint_in(tx, claim, _BINDING_STEP, {"binding_id": binding})
-        return True
+        return None
 
     async def _preflight(self, plan: dict, action: dict, confirmed: list[dict]) -> None:
         before, after = action["before"], action["after"]

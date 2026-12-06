@@ -16,6 +16,7 @@ from domain.media_workflows.search import ResourceProvenance
 from ports.media_workflows.drive import MediaDrivePort
 from ports.media_workflows.transfer import TransferPort
 from services.media_workflows.jobs.registry import JobExecution, JobOutcome, JobRegistry
+from services.media_workflows.library.footprints import BUSY_WAIT_MS, blocking_operation_in, operation_keys
 from services.media_workflows.library.planner import cloud_identity, find_named
 from services.media_workflows.library.staging import StagingService
 from services.media_workflows.stores.jobs import JobStore
@@ -244,20 +245,23 @@ class TransferCoordinator:
         return TransferRequest(**{**raw, "candidate": read_candidate(raw["candidate"])})
 
     async def _reserve_binding(self, claim: JobClaim, binding: str) -> bool:
+        """Hold the account against other jobs writing on it. Unknown outcomes are checked per write, on its own paths."""
         async with self.db.transaction() as tx:
             await self.jobs.assert_fence(tx, claim, for_dispatch=True)
             other = await tx.fetchone(
                 """SELECT 1 FROM mw_job_steps s JOIN mw_jobs j USING(job_id)
                    WHERE s.step_key='organization_binding' AND json_extract(s.checkpoint_json,'$.binding_id')=?
-                     AND j.lease_until_ms>? AND j.job_id<>?
-                   UNION ALL SELECT 1 FROM mw_operation_receipts WHERE binding_id=? AND job_id<>?
-                     AND state IN ('dispatched','unknown') LIMIT 1""",
-                (binding, self.jobs.clock(), claim.job_id, binding, claim.job_id),
+                     AND j.lease_until_ms>? AND j.job_id<>? LIMIT 1""",
+                (binding, self.jobs.clock(), claim.job_id),
             )
             if other:
                 return False
             await self.jobs.checkpoint_in(tx, claim, "organization_binding", {"binding_id": binding})
             return True
+
+    async def _assert_path_settled_in(self, tx, claim: JobClaim, binding: str, keys) -> None:
+        if await blocking_operation_in(tx, binding, claim.job_id, keys) is not None:
+            raise MediaWorkflowError("CLOUD_PATH_BUSY", "目标位置还有别的操作结果没核实", retryable=True)
 
     async def handle(self, execution: JobExecution) -> JobOutcome:
         claim = execution.claim
@@ -320,6 +324,8 @@ class TransferCoordinator:
             return JobOutcome("reconciling", available_at_ms=self.jobs.clock() + _POLL_MS, code=code)
         if code == "INVENTORY_UNAVAILABLE":
             return JobOutcome("waiting_retry", available_at_ms=self.jobs.clock() + _POLL_MS, code=code)
+        if code == "CLOUD_PATH_BUSY":
+            return JobOutcome("waiting_retry", available_at_ms=self.jobs.clock() + BUSY_WAIT_MS[code], code=code)
         return None
 
     async def _handled(self, claim: JobClaim, request: TransferRequest, received: TransferReceipt, *, native_receive: bool) -> JobOutcome:
@@ -356,6 +362,7 @@ class TransferCoordinator:
                 "allow_ordinary_upload": False,
             }
             async with self.db.transaction() as tx:
+                await self._assert_path_settled_in(tx, claim, request.target_binding_id, operation_keys("rapid.transfer", intent))
                 await self.jobs.checkpoint_in(tx, claim, "transfer", {"state": "running"})
                 await self.receipts.prepare_in(tx, key, claim.job_id, "transfer", "rapid.transfer", intent, operation_digest(intent))
             await self.receipts.mark_dispatched(claim, key)
@@ -450,6 +457,7 @@ class TransferCoordinator:
                 raise MediaWorkflowError("PATH_CONFLICT", "destination already contains the acquired filename")
             intent = {"binding_id": binding, "target_parent_id": root, "entry": cloud_identity(source)}
             async with self.db.transaction() as tx:
+                await self._assert_path_settled_in(tx, claim, binding, operation_keys("transfer.promote", intent))
                 await self.jobs.checkpoint_in(tx, claim, "promote", {"state": "running"})
                 await self.receipts.prepare_in(tx, key, claim.job_id, "promote", "transfer.promote", intent, operation_digest(intent))
             await self.receipts.mark_dispatched(claim, key)

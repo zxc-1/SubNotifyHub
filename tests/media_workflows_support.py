@@ -40,6 +40,32 @@ async def advance_job(runner, jobs, job_id, *, now=None, child_kind=None, states
     pytest.fail(f"Job did not reach the requested boundary: {job}")
 
 
+async def unsettled_operation(db, jobs, kind: str, intent: dict, *, binding_id: str = "binding") -> str:
+    """Leave one operation of another, parked job on the account with an unknown outcome; returns that job's ID.
+
+    The job waits for review far in the future, so no runner picks it up while the test looks at other work.
+    """
+    import json
+    from uuid import uuid4
+
+    from domain.media_workflows.models import CommandContext, JobCommand
+
+    context = CommandContext("admin:other", "admin_api", "other", "trace-other", "native:test")
+    key = "unsettled_" + uuid4().hex
+    async with db.transaction() as tx:
+        job = await jobs.create_in(tx, JobCommand("directory.action", binding_id, key, {}, 1, "library:default", context))
+        await tx.execute(
+            "UPDATE mw_jobs SET state='waiting_review',error_code='OPERATION_OUTCOME_UNKNOWN',available_at_ms=? WHERE job_id=?", (2**62, job.job_id)
+        )
+        await tx.execute("INSERT INTO mw_job_steps(job_id,step_key,ordinal,state,updated_at_ms) VALUES (?,'entry:0',0,'running',0)", (job.job_id,))
+        await tx.execute(
+            """INSERT INTO mw_operation_receipts(operation_key,job_id,step_key,kind,binding_id,state,request_digest,intent_json,updated_at_ms)
+               VALUES (?,?,'entry:0',?,?,'unknown','digest',?,0)""",
+            (key, job.job_id, kind, binding_id, json.dumps(intent)),
+        )
+    return job.job_id
+
+
 def add_test_migration(monkeypatch, tmp_path: Path, sql: str = "CREATE TABLE mw_test_upgrade (value INTEGER);\n") -> str:
     """Register one more migration after the shipped ones, so upgrade paths can be tested on the single baseline.
 

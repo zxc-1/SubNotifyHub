@@ -31,6 +31,8 @@ class TaskCenterActions(BaseModel):
 class MediaTaskActions(TaskCenterActions):
     resume: bool
     reprioritize: bool
+    recheck: bool = Field(description="POST /api/media/jobs/{job_id}/recheck checks the job's unknown operation outcomes now")
+    mark_not_applied: bool = Field(description="POST /api/media/jobs/{job_id}/mark-not-applied records that they did not take effect")
 
 
 class TaskCenterMediaJob(JobView):

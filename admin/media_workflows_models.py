@@ -72,6 +72,10 @@ class Priority(Revision):
     priority: int = Field(ge=0, le=100)
 
 
+class NotApplied(Revision):
+    reason: str = Field(min_length=1, max_length=1000, description="What the administrator checked, recorded on each operation and on the job")
+
+
 class ReceiptView(BaseModel):
     job_id: str
     state: str

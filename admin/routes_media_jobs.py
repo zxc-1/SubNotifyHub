@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from admin.media_workflows_http import MediaAPIRoute, get_ready_runtime, media_response, request_context, state_filter, with_event_cursor
-from admin.media_workflows_models import EventView, JobView, LivePage, Page, Priority, ReceiptView, Resume, Revision
+from admin.media_workflows_models import EventView, JobView, LivePage, NotApplied, Page, Priority, ReceiptView, Resume, Revision
 from admin.routes_base import get_admin_user
 from api.responses import ApiResponse
 from application.usecases.media_workflows import LIBRARY_OWNER
@@ -136,6 +136,29 @@ async def resume_job(request: Request, job_id: str, body: Resume, key: RequestKe
 @router.patch("/jobs/{job_id}/priority", response_model=ApiResponse[ReceiptView])
 async def reprioritize_job(request: Request, job_id: str, body: Priority, key: RequestKey, user: str = Depends(get_admin_user)):
     return await _action(request, user, job_id, key, "priority", body)
+
+
+@router.post(
+    "/jobs/{job_id}/recheck",
+    response_model=ApiResponse[ReceiptView],
+    status_code=202,
+    description="Check the job's unknown operation outcomes now instead of at its next automatic check (actions.recheck).",
+)
+async def recheck_job(request: Request, job_id: str, body: Revision, key: RequestKey, user: str = Depends(get_admin_user)):
+    return await _action(request, user, job_id, key, "recheck", body)
+
+
+@router.post(
+    "/jobs/{job_id}/mark-not-applied",
+    response_model=ApiResponse[ReceiptView],
+    status_code=202,
+    description=(
+        "Record that the job's unknown operations did not take effect (actions.mark_not_applied). The job ends cancelled "
+        "with MANUALLY_NOT_APPLIED and its paths are free again; if an operation did land after all, later runs find it in the cloud."
+    ),
+)
+async def mark_not_applied(request: Request, job_id: str, body: NotApplied, key: RequestKey, user: str = Depends(get_admin_user)):
+    return await _action(request, user, job_id, key, "mark_not_applied", body)
 
 
 @router.get(

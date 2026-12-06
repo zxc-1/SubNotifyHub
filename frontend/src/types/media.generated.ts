@@ -1,7 +1,7 @@
 // 由 scripts/gen-media-types.mjs 从原生媒体后端合同生成，不要手改；合同变了就重新运行 pnpm gen:media-types。
-// media-contract-sha256: 3650cb63d54c25c345c0da125b5f92e51b065c65037d11f2fd1ac61b8b429caf
-// media-contract-paths: 181
-// media-contract-operations: 216
+// media-contract-sha256: ddf3a74b85f3dab31855f6c2ad319a3d0438a88240246d4463183039f9e4588e
+// media-contract-paths: 183
+// media-contract-operations: 218
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4981,6 +4981,16 @@ export interface components {
         MediaTaskActions: {
             /** Cancel */
             cancel: boolean;
+            /**
+             * Mark Not Applied
+             * @description POST /api/media/jobs/{job_id}/mark-not-applied records that they did not take effect
+             */
+            mark_not_applied: boolean;
+            /**
+             * Recheck
+             * @description POST /api/media/jobs/{job_id}/recheck checks the job's unknown operation outcomes now
+             */
+            recheck: boolean;
             /** Reprioritize */
             reprioritize: boolean;
             /** Resume */
@@ -5112,6 +5122,16 @@ export interface components {
              * @constant
              */
             version: 1;
+        };
+        /** NotApplied */
+        NotApplied: {
+            /** Expected Revision */
+            expected_revision: number;
+            /**
+             * Reason
+             * @description What the administrator checked, recorded on each operation and on the job
+             */
+            reason: string;
         };
         /** NotificationFeatureView */
         NotificationFeatureView: {

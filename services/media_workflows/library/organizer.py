@@ -12,6 +12,15 @@ from domain.media_workflows.errors import MediaWorkflowError
 from domain.media_workflows.models import CloudEntry, JobClaim
 from ports.media_workflows.drive import MediaDrivePort
 from services.media_workflows.jobs.registry import JobExecution, JobOutcome
+from services.media_workflows.library.footprints import (
+    BUSY_WAIT_MS,
+    Footprint,
+    UnreadablePaths,
+    blocking_operation_in,
+    entry_keys,
+    organize_action_keys,
+    plan_keys,
+)
 from services.media_workflows.library.planner import (
     cloud_identity,
     directory_identity,
@@ -62,23 +71,36 @@ class Organizer(ReplacementOperations):
         self.plans = plans
         super().__init__(plans.db, drive, jobs, receipts, writer, grants)
 
-    async def _reserve_binding(self, claim: JobClaim, plan: dict) -> bool:
+    async def _plan_keys(self, plan: dict) -> Footprint | None:
+        """The paths the plan's actions, source cleanup and version replacements can change; None when one is unreadable."""
+        inputs = plan["inputs"]
+        removed = [*(inputs.get("source_cleanup") or ()), *(inputs.get("source_cleanup_files") or ())]
+        removed += [old for replacement in inputs.get("replacements") or () for old in replacement["old_files"]]
+        try:
+            parts = [organize_action_keys(action["kind"], action["before"], action["after"]) async for action in self._actions(plan)]
+            return plan_keys([*parts, *(entry_keys(item, removed=True) for item in removed)])
+        except UnreadablePaths:
+            return None
+
+    async def _reserve_binding(self, claim: JobClaim, plan: dict) -> str | None:
+        """Hold the account for this plan; otherwise the code of what holds it back."""
         binding = plan["binding_id"]
+        keys = await self._plan_keys(plan)
         now = self.jobs.clock()
         async with self.db.transaction() as tx:
             await self.jobs.assert_fence(tx, claim, for_dispatch=True)
             busy = await tx.fetchone(
                 """SELECT 1 FROM mw_job_steps s JOIN mw_jobs j ON j.job_id=s.job_id
                      WHERE s.step_key=? AND json_extract(s.checkpoint_json,'$.binding_id')=?
-                       AND j.state IN ('running','reconciling','cancel_requested') AND j.lease_until_ms>? AND j.job_id<>?
-                     UNION ALL SELECT 1 FROM mw_operation_receipts r
-                     WHERE r.binding_id=? AND r.job_id<>? AND r.state IN ('dispatched','unknown') LIMIT 1""",
-                (_BINDING_STEP, binding, now, claim.job_id, binding, claim.job_id),
+                       AND j.state IN ('running','reconciling','cancel_requested') AND j.lease_until_ms>? AND j.job_id<>? LIMIT 1""",
+                (_BINDING_STEP, binding, now, claim.job_id),
             )
             if busy is not None:
-                return False
+                return "BINDING_BUSY"
+            if await blocking_operation_in(tx, binding, claim.job_id, keys) is not None:
+                return "CLOUD_PATH_BUSY"
             await self.jobs.checkpoint_in(tx, claim, _BINDING_STEP, {"binding_id": binding})
-        return True
+        return None
 
     async def execute(self, claim: JobClaim, plan_id: str) -> dict:
         job = await self.jobs.execution_details(claim)
@@ -103,8 +125,8 @@ class Organizer(ReplacementOperations):
         return await self._run(execution.claim, plan)
 
     async def _run(self, claim: JobClaim, plan: dict) -> JobOutcome:
-        if not await self._reserve_binding(claim, plan):
-            return JobOutcome("waiting_retry", available_at_ms=self.jobs.clock() + 5_000, code="BINDING_BUSY")
+        if (busy := await self._reserve_binding(claim, plan)) is not None:
+            return JobOutcome("waiting_retry", available_at_ms=self.jobs.clock() + BUSY_WAIT_MS[busy], code=busy)
         await self.drive.verify_binding(plan["binding_id"])
         prior = await self.db.fetchone("SELECT 1 FROM mw_operation_receipts WHERE job_id=? LIMIT 1", (claim.job_id,))
         if prior is None:

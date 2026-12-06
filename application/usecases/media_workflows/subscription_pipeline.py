@@ -781,7 +781,7 @@ class SubscriptionPipeline(SubscriptionFinalize):
         try:
             matched = await self._register_offline(execution, item, metadata, demand, candidate, row["result"], initially_missing)
         except MediaWorkflowError as exc:
-            if exc.code == "BINDING_BUSY":
+            if exc.code in {"BINDING_BUSY", "CLOUD_PATH_BUSY"}:
                 return JobOutcome("waiting_retry", available_at_ms=self.jobs.clock() + _POLL_MS, code=exc.code)
             if exc.code == "OPERATION_OUTCOME_UNKNOWN":
                 return JobOutcome("reconciling", available_at_ms=self.jobs.clock() + _POLL_MS, code=exc.code)

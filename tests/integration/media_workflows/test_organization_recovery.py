@@ -192,6 +192,57 @@ async def test_changed_source_is_stale_before_dispatched_mutations(tmp_path):
         await db.close()
 
 
+_MOVIE = {"binding_id": "binding", "file_id": "movie", "parent_id": "source", "name": "Original.mkv", "is_dir": False, "size": 1234, "sha1": "sha1"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "intent", "held"),
+    [
+        (
+            "move",
+            {
+                "operation": "move",
+                "binding_id": "binding",
+                "before": {**_MOVIE, "file_id": "other", "parent_id": "elsewhere"},
+                "after": {**_MOVIE, "file_id": "other", "parent_id": "target", "name": "Other (2024).mkv"},
+                "source_tree": [],
+            },
+            False,
+        ),
+        (
+            "mkdir",
+            {"operation": "mkdir", "binding_id": "binding", "before": None, "after": {"parent_id": "target", "name": "movie (2025)"}, "source_tree": []},
+            True,
+        ),
+        ("delete", {"operation": "delete", "binding_id": "binding", "before": _MOVIE, "after": None, "source_tree": []}, True),
+    ],
+    ids=["elsewhere", "same-folder", "same-source"],
+)
+async def test_organizing_waits_only_for_unknown_outcomes_on_its_own_paths(tmp_path, kind, intent, held):
+    from tests.media_workflows_support import unsettled_operation
+
+    path = tmp_path / "held.db"
+    drive = FakeDrive()
+    await _setup(path, drive)
+    db, jobs, _, plans, runner, builder, confirmer = await _components(path, drive)
+    try:
+        plan_id = await _preview(jobs, runner, builder, operation_mode="move")
+        plan = await plans.get(plan_id)
+        await unsettled_operation(db, jobs, kind, intent)
+        _, received = await confirmer.execute(_CONTEXT, "execute", plan_id, expected_revision=1, digest=plan["digest"])
+        assert await runner.run_once()
+        result = await jobs.get(received["job_id"])
+        if held:
+            assert (result["state"], result["error"]["code"]) == ("waiting_retry", "CLOUD_PATH_BUSY")
+            assert not [call for call in drive.calls if call[0] in _WRITES]
+        else:
+            assert result["state"] == "succeeded", result
+            assert (await drive.stat("binding", "movie")).name == "Movie (2025).mkv"
+    finally:
+        await db.close()
+
+
 @pytest.mark.asyncio
 async def test_org_preview_http_normalizes_legacy_selection_and_checks_scope(tmp_path):
     from types import SimpleNamespace

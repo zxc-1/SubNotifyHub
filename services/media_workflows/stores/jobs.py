@@ -18,6 +18,7 @@ from services.media_workflows.jobs.display import job_display
 from services.media_workflows.stores.events import EventStore, clean_event_text, timestamp, wall_time_ms
 from services.media_workflows.stores.job_effects import apply_file_counts, job_effects_in, retain_attempt_counts_in
 from services.media_workflows.stores.job_errors import default_message, public_error
+from services.media_workflows.stores.job_outcomes import JobOutcomeReviews, due_review_clause, outcome_check_at_in, review_actions_in, wake_parent_after_in
 from services.media_workflows.stores.job_views import (
     _column_filters,
     _decode_cursor,
@@ -118,7 +119,7 @@ def _valid_lease_input(worker_id: str, now_ms: int, lease_ms: int) -> None:
         raise ValueError("Expected a worker ID, nonnegative current time, and positive lease duration")
 
 
-class JobStore:
+class JobStore(JobOutcomeReviews):
     def __init__(self, db: Db, *, clock: Callable[[], int] = wall_time_ms, events: EventStore | None = None, outbox: OutboxStore | None = None) -> None:
         self._db = db
         self.clock = clock
@@ -319,12 +320,14 @@ class JobStore:
                 order = "j.priority DESC,j.created_at_ms,j.job_id"
                 params: list[int | str] = [now]
                 if control:
-                    eligible = """j.available_at_ms<=? AND j.lease_owner IS NULL AND
+                    # A review held on an unknown outcome comes back to its kind's control handler when its check is due.
+                    due_reviews, due_params = due_review_clause(external_kinds)
+                    eligible = f"""j.available_at_ms<=? AND j.lease_owner IS NULL AND
                         (j.state IN ('waiting_external','reconciling','cancel_requested') OR
                          j.state='waiting_review' AND j.kind='strm.task' AND EXISTS(
                            SELECT 1 FROM mw_job_attempts a WHERE a.job_id=j.job_id AND a.attempt_no=j.attempt_no
-                           AND a.started_at_ms IS NOT NULL AND a.started_at_ms+a.timeout_seconds*1000<=?))"""
-                    params.append(now)
+                           AND a.started_at_ms IS NOT NULL AND a.started_at_ms+a.timeout_seconds*1000<=?){due_reviews})"""
+                    params.extend((now, *due_params))
                     if external_kinds is not None:
                         marks = ",".join("?" for _ in external_kinds)
                         eligible += f" AND (j.state<>'waiting_external' OR j.kind IN ({marks}))"
@@ -343,7 +346,7 @@ class JobStore:
                 if row["state"] == "waiting_retry":
                     row = await self._change_state(tx, row, "queued", now)
                 elif control and row["state"] == "waiting_review":
-                    row = await self._change_state(tx, row, "reconciling", now, code="TASK_TIMEOUT")
+                    row = await self._reopen_review(tx, row, now)
                 next_state = row["state"] if control else "running"
                 changed = await tx.fetchone(
                     """
@@ -554,9 +557,11 @@ class JobStore:
                     raise _media_error("TASK_TIMEOUT")
             if new_attempt and (current, next_state) != ("running", "waiting_retry"):
                 raise _media_error("INVALID_STATE", "A fresh attempt requires a retryable execution failure")
+            available_at_ms = await outcome_check_at_in(tx, row, next_state, code, available_at_ms, now)
             updated = await self._change_state(
                 tx, row, next_state, now, result=result, available_at_ms=available_at_ms, code=code, message=message, claim=claim
             )
+            await wake_parent_after_in(tx, row, next_state, now)
             if new_attempt:
                 attempt = await self._attempt(tx, row)
                 await tx.execute(
@@ -958,29 +963,6 @@ class JobStore:
         updated = await self._change_state(tx, row, "queued", self.clock(), context=context, fields=fields)
         return _receipt(updated)
 
-    async def finish_review_in(
-        self,
-        tx: SqlTransaction,
-        job_id: str,
-        expected_revision: int,
-        state: str,
-        result: dict,
-        *,
-        context: CommandContext,
-        owner_key: str,
-        code: str | None = None,
-    ) -> JobReceipt:
-        row = await self._get_row(tx, job_id, owner_key)
-        self._check_revision(row, expected_revision)
-        if row["state"] != "waiting_review" or row["lease_owner"] is not None or state not in {"succeeded", "failed"}:
-            raise _media_error("INVALID_STATE", "Only an unleased review can be completed from verified evidence")
-        if await self._has_unresolved(tx, job_id):
-            raise _media_error("OPERATION_OUTCOME_UNKNOWN")
-        if row["cancel_requested_at_ms"] is not None:
-            state = "cancelled"
-        updated = await self._change_state(tx, row, state, self.clock(), result=result, code=code, context=context)
-        return _receipt(updated)
-
     async def reprioritize(
         self,
         job_id: str,
@@ -1188,6 +1170,7 @@ class JobStore:
             and not await self._telegram_sent(tx, row),
             "resume": state == "waiting_review" and not cancelled and effects["unknown_operations"] == 0,
             "reprioritize": state in {"queued", "waiting_retry"},
+            **await review_actions_in(tx, row, effects["unknown_operations"]),
         }
         result["error"] = public_error(state, row["error_code"], row["error_message"])
         outcome = json.loads(row["result_json"]) if row["result_json"] is not None else None
