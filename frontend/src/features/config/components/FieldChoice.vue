@@ -252,8 +252,10 @@ function onKeydown(e: KeyboardEvent): void {
   .cfg-choice.quad .cfg-choice-thumb {
     display: none;
   }
+  /* 左右只留 2px：Linux 常用的 DejaVu Sans 比系统字体宽，320 宽时「Telegram Bot」约 97px，
+     格子留 8px 边距就只剩 91px，会折成两行。文字居中，边距小也看不出来。 */
   .cfg-choice.quad .cfg-choice-item {
-    padding: 6px 8px;
+    padding: 6px 2px;
     border: 1px solid transparent;
   }
   .cfg-choice.quad .cfg-choice-item.active {
