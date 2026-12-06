@@ -243,3 +243,93 @@ async def test_same_file_id_in_two_bindings_has_independent_frozen_facts(tmp_pat
         assert [tuple(row) for row in await db.fetchall("SELECT binding_id,file_id FROM mw_cloud_files ORDER BY binding_id")] == [("a", "1"), ("b", "1")]
     finally:
         await db.close()
+
+
+def folder(file_id, parent, name):
+    return CloudEntry("a", file_id, parent, name, True, 0, None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_filtered_scan_reads_only_the_selected_folders_and_the_way_to_them(tmp_path):
+    from services.media_workflows.library.scan_scope import ScanFilter
+    from services.media_workflows.library.scanner import Scanner
+    from services.media_workflows.stores.library import LibraryStore
+
+    _, db, jobs = await make_scan(tmp_path)
+    drive = FakeDrive()
+    drive.add(entry("0", is_dir=True))
+    for item in (
+        folder("show", "0", "Show (2024)"),
+        folder("season", "show", "Season 1"),
+        entry("e1", "season"),
+        folder("other", "0", "Other (2020)"),
+        entry("o1", "other"),
+        folder("drama", "0", "国产剧"),
+        folder("listed", "drama", "Show (2024)"),
+        entry("l1", "listed"),
+        folder("elsewhere", "drama", "Elsewhere"),
+        folder("archive", "0", "Archive"),
+        folder("year", "archive", "2019"),
+        folder("kept", "year", "剧集X"),
+        entry("k1", "kept"),
+        folder("old", "archive", "Old"),
+        entry("loose"),
+    ):
+        drive.add(item)
+    scope = ScanFilter(frozenset({"kept"}), frozenset({"archive", "year"}), frozenset({("国产剧", "show (2024)")}), frozenset({"show"}), 99)
+    claim, _ = await claim_scan(jobs, "filtered")
+    store = LibraryStore(db, jobs)
+    try:
+        snapshot_id = await Scanner(store, drive).run(claim, "a", "0", False, scope.as_filters())
+        view = await store.get_snapshot(snapshot_id)
+        assert view["complete"] and view["scope"] == {"root_id": "0", "recursive": False, "filters": scope.as_filters(), "rules_version": 1}
+        assert {call[2] for call in drive.calls if call[0] == "list"} == {"0", "show", "season", "drama", "listed", "archive", "year", "kept"}
+        files = {item["relative_path"] for item in (await store.list_files(snapshot_id, is_dir=False, limit=200))["items"]}
+        assert files == {"loose.mkv", "Show (2024)/Season 1/e1.mkv", "国产剧/Show (2024)/l1.mkv", "Archive/2019/剧集X/k1.mkv"}
+        # Resuming the same scan with another selection is refused instead of mixing two scopes in one snapshot.
+        with pytest.raises(MediaWorkflowError) as err:
+            await Scanner(store, drive).run(claim, "a", "0", False, ScanFilter(frozenset(), frozenset(), frozenset(), frozenset({"other"}), 5).as_filters())
+        assert err.value.code == "SCAN_SCOPE_MISMATCH"
+    finally:
+        await db.close()
+
+
+@pytest.mark.parametrize(
+    ("name", "related"),
+    [
+        ("Show (2024)", True),
+        ("Show.S01.1080p.WEB-DL", True),
+        ("[字幕组] Show [01-12]", True),
+        ("【合集】Show 第一季", True),
+        ("Show (2024) {tmdb-99}", True),
+        ("Anything {tmdb-99}", True),
+        ("Show (2024) {tmdb-5}", False),
+        ("The Show", False),
+        ("Other (2020)", False),
+        ("国产剧", False),
+        ("Season 1", False),
+    ],
+)
+def test_a_folder_belongs_to_the_subscription_by_its_tmdb_tag_or_leading_title(name, related):
+    from services.media_workflows.library.scan_scope import ScanFilter
+
+    assert ScanFilter(frozenset(), frozenset(), frozenset(), frozenset({"show"}), 99).related(name) is related
+
+
+def test_a_one_character_title_only_selects_a_folder_with_exactly_that_name():
+    from services.media_workflows.library.scan_scope import ScanFilter
+
+    scope = ScanFilter(frozenset(), frozenset(), frozenset(), frozenset({"她"}), 7)
+    assert scope.related("她") and not scope.related("她们 (2020)")
+
+
+def test_scan_filters_are_validated_and_normalized():
+    from services.media_workflows.library.scan_scope import ScanFilter
+
+    assert ScanFilter.parse({}) is None
+    parsed = ScanFilter.parse({"directories": ["b", "a"], "via": [], "paths": [["X", "Y"]], "titles": ["show"], "tmdb_id": 9})
+    assert parsed.as_filters() == {"directories": ["a", "b"], "via": [], "paths": [["x", "y"]], "titles": ["show"], "tmdb_id": 9}
+    for invalid in ({"directories": "a"}, {"directories": [], "via": [], "paths": [[]], "titles": [], "tmdb_id": 1}, {"unknown": 1}):
+        with pytest.raises(MediaWorkflowError) as err:
+            ScanFilter.parse(invalid)
+        assert err.value.code == "VALIDATION_ERROR"

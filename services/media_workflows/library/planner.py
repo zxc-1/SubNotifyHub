@@ -6,9 +6,11 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from pathlib import PurePosixPath
+from string import Formatter
 from typing import TYPE_CHECKING
 
 from domain.media_workflows.errors import MediaWorkflowError
@@ -23,6 +25,7 @@ from services.media_workflows.library.naming import render_segment as _render
 from services.media_workflows.library.naming import segment as _segment
 from services.media_workflows.library.parser import VIDEO_EXTENSIONS, extension, has_explicit_episode_marker, normalized_title, parse_media_name
 from services.media_workflows.library.rename_templates import PRESETS, render_filename, source_date
+from services.media_workflows.library.scan_scope import name_key
 from services.media_workflows.library.verification import directory_entries
 from services.media_workflows.stores.jobs import JobStore
 from services.media_workflows.stores.plans import PlanStore
@@ -39,10 +42,6 @@ _SEASON_TEMPLATES = {
     "short_padded": "S{season:02d}",
     "chinese_simple": "季{season}",
 }
-
-
-def name_key(name: str) -> str:
-    return unicodedata.normalize("NFKC", name).casefold()
 
 
 def _condition_matches(conditions: OrganizationConditions, canonical: dict) -> list[bool]:
@@ -171,16 +170,8 @@ def organization_target(config: OrganizationConfig, match: dict, *, naming: dict
             **source_date(original),
         }
     )
-    default_title = "{title} ({year})" if values["year"] is not None else "{title}"
-    folder = (
-        _render_legacy_title(rule.title_template, values)
-        if rule and rule.title_format == "mediahelp"
-        else _render(rule.title_template if rule else default_title, values)
-    )
-    category_path = rule.category_template if rule else ""
-    absolute = category_path.startswith("/")
-    category_parts = category_path[1:] if absolute else category_path
-    category = "/".join(_render(part, values) for part in category_parts.split("/")) if category_parts else ""
+    default_title = _default_title(values)
+    category, folder, absolute = _rule_folders(rule, values)
     season_folder = ""
     if media_type == "tv":
         season_template = rule.season_template if rule and rule.season_template is not None else _SEASON_TEMPLATES[config.season_directory_format]
@@ -207,6 +198,75 @@ def organization_target(config: OrganizationConfig, match: dict, *, naming: dict
         "relative_path": "/".join(part for part in (category, folder, season_folder, name) if part),
         "cloud_absolute": absolute,
     }
+
+
+def _default_title(values: dict) -> str:
+    return "{title} ({year})" if values["year"] is not None else "{title}"
+
+
+def _rule_folders(rule: OrganizationRule | None, values: dict) -> tuple[str, str, bool]:
+    """The category path and title folder an organized file goes to, and whether the category starts at the cloud root."""
+    folder = (
+        _render_legacy_title(rule.title_template, values)
+        if rule and rule.title_format == "mediahelp"
+        else _render(rule.title_template if rule else _default_title(values), values)
+    )
+    category_path = rule.category_template if rule else ""
+    absolute = category_path.startswith("/")
+    category_parts = category_path[1:] if absolute else category_path
+    category = "/".join(_render(part, values) for part in category_parts.split("/")) if category_parts else ""
+    return category, folder, absolute
+
+
+_WORK_FIELDS = frozenset({"title", "year", "season", "media_type", "tmdb_id"})
+
+
+def _names_the_work_only(*templates: str) -> bool:
+    try:
+        return all(field is None or field in _WORK_FIELDS for template in templates for _, field, _, _ in Formatter().parse(template))
+    except ValueError:
+        return False
+
+
+def _placing_rules(config: OrganizationConfig, media_type: str, canonical: dict) -> list[OrganizationRule | None]:
+    """The rules that may place a file of this work while its size is unknown, in priority order; None is the default layout."""
+    rules: list[OrganizationRule | None] = []
+    for rule in sorted(config.rules, key=lambda rule: (-rule.priority, rule.rule_id)):
+        if _rule_matches(rule, media_type, canonical, None, check_size=False):
+            rules.append(rule)
+            if rule.min_file_bytes is None and rule.max_file_bytes is None:
+                return rules
+    return [*rules, None]
+
+
+def organization_folders(
+    config: OrganizationConfig, media_type: str, canonical: dict, tmdb_id: int, seasons: Iterable[int | None]
+) -> frozenset[tuple[str, ...]]:
+    """Name-key paths, below the target root, of the title folders organizing may put this work in.
+
+    A rule whose folder names depend on the file (its resolution, say) or whose category starts at the cloud root is left out.
+    """
+    title = _BAD_NAME.sub(" ", unicodedata.normalize("NFKC", canonical.get("title") or "")).strip(" .")
+    if not title:
+        return frozenset()
+    placing = _placing_rules(config, media_type, canonical)
+    rules = [rule for rule in placing if rule is None or _names_the_work_only(rule.title_template, rule.category_template)]
+    folders = set()
+    for season in (set(seasons) or {None}) if media_type == "tv" else {None}:
+        year = canonical.get("year")
+        if media_type == "tv" and config.year_strategy == "season_year":
+            year = (canonical.get("season_years") or {}).get(str(season), year)
+        values = {"title": title, "year": year, "season": season, "media_type": media_type, "tmdb_id": tmdb_id, "original_name": ""}
+        for rule in rules:
+            try:
+                category, folder, absolute = _rule_folders(rule, values)
+            except MediaWorkflowError as exc:
+                if exc.code != "ORGANIZATION_NAMING_INVALID":
+                    raise
+                continue
+            if not absolute:
+                folders.add(tuple(name_key(part) for part in (*category.split("/"), folder) if part))
+    return frozenset(folders)
 
 
 def _render_preset(template_id: str, values: dict, match: dict) -> str:
