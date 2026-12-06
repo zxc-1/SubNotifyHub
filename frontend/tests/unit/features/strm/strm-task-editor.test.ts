@@ -134,17 +134,23 @@ describe('新建 STRM 任务', () => {
     expect(w.text()).toContain('选一个网盘账号')
   })
 
-  it('播放地址：设置里有默认的就写出来；设置里没有时要填', async () => {
+  it('播放地址：设置里有默认的就写出来；设置里没有时要填，说明不重复报错的话', async () => {
     const w = await open(null)
     expect(field(w, 'base_url').attributes('placeholder')).toBe('http://10.0.0.2:8000')
     expect(w.text()).toContain('空着用 STRM 设置里的默认地址（http://10.0.0.2:8000）')
     wrapper?.unmount()
     const bare = await open(null, { defaults: { base_url: '', timeout_seconds: 10800 } })
+    // 点保存前不报错，说明写去哪里填默认地址
+    expect(bare.find('[data-test="url-note"]').text()).toContain(
+      '先在「STRM 设置」里填默认播放地址',
+    )
     await field(bare, 'name').setValue('x')
     await mapping(bare, 'm1').find('[data-field="output_root"]').setValue('/strm/x')
     await clickSave(bare)
     expect(saved(bare)).toEqual([])
     expect(bare.text()).toContain('STRM 设置里没有默认播放地址，这里要填')
+    // 报错和下面的说明不是同一句话
+    expect(bare.text().split('STRM 设置里没有默认播放地址')).toHaveLength(2)
   })
 
   it('加映射、选目录、删映射；最后一条删掉也能存（运行时什么也不生成）', async () => {

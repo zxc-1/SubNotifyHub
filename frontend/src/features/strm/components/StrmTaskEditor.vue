@@ -119,7 +119,10 @@ function accountOption(a: CloudAccountView): string {
 // ---- 播放地址、超时、定时 ----
 const urlNote = computed(() => {
   const fallback = props.defaults?.base_url
-  if (fallback === '') return 'STRM 设置里没有默认播放地址，这里要填。'
+  // 没有默认地址时「要填」由保存时的报错说，这里只说去哪里填默认值，免得两行写同一句话
+  if (fallback === '') {
+    return '播放器要能访问到的地址前缀。想以后空着这里，先在「STRM 设置」里填默认播放地址。'
+  }
   const which = fallback ? `（${fallback}）` : ''
   return isNew.value
     ? `空着用 STRM 设置里的默认地址${which}。`
@@ -314,7 +317,7 @@ async function save(): Promise<void> {
             :disabled="busy"
           />
           <span v-if="shown('base_url')" class="ste-error">{{ shown('base_url') }}</span>
-          <span class="ste-note">{{ urlNote }}</span>
+          <span class="ste-note" data-test="url-note">{{ urlNote }}</span>
           <span v-if="urlChanged" class="ste-note is-warn" data-test="url-changed">
             改了播放地址：已经生成的文件还是旧地址，保存后在映射上点「修复」才会重写。
           </span>
