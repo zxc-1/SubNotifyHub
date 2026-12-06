@@ -173,6 +173,7 @@ export type CloudAccountUsageItem = Schemas['CloudAccountUsageItem']
 export type CloudProvider = CloudAccountView['provider_id']
 export type RecyclePasswordView = Schemas['PasswordView']
 export type NotificationStatus = Schemas['NotificationStatus']
+export type NotificationFeatureView = Schemas['NotificationFeatureView']
 export type NotificationTestResult = Schemas['NotificationTestResult']
 export type NotificationChannel = NonNullable<Schemas['NotificationTest']['channel']>
 export type SearchConfig = Schemas['SearchConfig']

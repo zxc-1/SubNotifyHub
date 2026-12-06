@@ -4,6 +4,7 @@
 // 主体就是这条流水线：四列，每列放这一环自己的设置；下面一张柱状图画出失败后每次重试前的真实等待。
 // NOTIFIER_TYPES 后端是逗号分隔的 str：前端按列表编辑，提交时由 fieldRegistry 拼成字符串。
 // 已注册的渠道只有 telegram 和 dummy；严格模式下含未注册渠道会让通知器重建失败，保存整体回滚。
+// 原生媒体后端可用时死信箱上面多一张原生卡片：原生通知能不能发、测试推送。
 
 import { computed } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -16,6 +17,8 @@ import CfgHero from '../CfgHero.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 import SwitchTrack from '../SwitchTrack.vue'
 import DeadletterInbox from '../DeadletterInbox.vue'
+import NativeNotifyCard from '../native/NativeNotifyCard.vue'
+import { useNativeGate } from '../native/useNativeGate'
 import { useConfigStore } from '../../store'
 import { formatSeconds } from '../../probe'
 import { ICON } from '../../icons'
@@ -23,6 +26,7 @@ import { ICON } from '../../icons'
 const store = useConfigStore()
 const toast = useToast()
 const { current, services } = storeToRefs(store)
+const native = useNativeGate()
 
 const BELL_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`
 
@@ -476,6 +480,7 @@ async function onTest(): Promise<void> {
           </div>
         </div>
 
+        <NativeNotifyCard v-if="native" />
         <DeadletterInbox />
       </section>
     </div>
