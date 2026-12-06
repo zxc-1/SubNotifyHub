@@ -18,4 +18,10 @@ describe('订阅的路由', () => {
     expect(settings.name).toBe('subscription-settings')
     expect(settings.meta).toMatchObject({ title: '订阅设置', group: 'media' })
   })
+
+  it('TMDB 智能目录也是单独一页', () => {
+    const page = router.resolve('/admin/subscriptions/smart-dirs')
+    expect(page.name).toBe('subscription-smart-dirs')
+    expect(page.meta).toMatchObject({ title: 'TMDB 智能目录', group: 'media' })
+  })
 })

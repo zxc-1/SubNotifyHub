@@ -73,6 +73,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '订阅设置', group: 'media' },
   },
   {
+    path: '/admin/subscriptions/smart-dirs',
+    name: 'subscription-smart-dirs',
+    component: () => import('@/features/subscriptions/smartDirs/SmartDirsPage.vue'),
+    meta: { title: 'TMDB 智能目录', group: 'media' },
+  },
+  {
     path: '/admin/subscriptions/:id',
     name: 'subscription-detail',
     component: () => import('@/features/subscriptions/SubscriptionDetailPage.vue'),

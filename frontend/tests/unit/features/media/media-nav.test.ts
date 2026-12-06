@@ -101,11 +101,12 @@ describe('taskCenterPages', () => {
 })
 
 describe('subscriptionPages', () => {
-  it('订阅分订阅列表和设置；详情页两个都不算', () => {
+  it('订阅分订阅列表、设置和智能目录；详情页都不算', () => {
     const pages = subscriptionPages()
-    expect(labels(pages)).toEqual(['订阅', '设置'])
+    expect(labels(pages)).toEqual(['订阅', '设置', '智能目录'])
     expect(active(pages, '/admin/subscriptions')).toEqual(['订阅'])
     expect(active(pages, '/admin/subscriptions/settings')).toEqual(['设置'])
+    expect(active(pages, '/admin/subscriptions/smart-dirs')).toEqual(['智能目录'])
     expect(active(pages, '/admin/subscriptions/sub_1')).toEqual([])
   })
 })

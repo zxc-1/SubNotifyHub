@@ -84,7 +84,7 @@ describe('MediaShell · 原生订阅可用', () => {
     expect(wrapper.find('.media-subnav').exists()).toBe(false)
   })
 
-  it('订阅列表和设置页显示「订阅 / 设置」二级分段', async () => {
+  it('订阅列表、设置、智能目录页显示二级分段', async () => {
     capabilities.mockResolvedValue({
       enabled: true,
       subscription_backend: 'native',
@@ -92,11 +92,17 @@ describe('MediaShell · 原生订阅可用', () => {
     })
     const wrapper = await mountAt('/admin/subscriptions/settings')
     expect(wrapper.find('.media-subnav').attributes('aria-label')).toBe('订阅子页面')
-    expect(wrapper.findAll('.media-subnav a').map((t) => t.text())).toEqual(['订阅', '设置'])
+    expect(wrapper.findAll('.media-subnav a').map((t) => t.text())).toEqual([
+      '订阅',
+      '设置',
+      '智能目录',
+    ])
     expect(wrapper.find('.media-subnav a[aria-current="page"]').text()).toBe('设置')
     expect(wrapper.find('.media-tabs-primary a[aria-current="page"]').text()).toBe('订阅')
     const list = await mountAt('/admin/subscriptions')
     expect(list.find('.media-subnav a[aria-current="page"]').text()).toBe('订阅')
+    const dirs = await mountAt('/admin/subscriptions/smart-dirs')
+    expect(dirs.find('.media-subnav a[aria-current="page"]').text()).toBe('智能目录')
 
     // 原生订阅不可用时没有这一组
     capabilities.mockResolvedValue({ enabled: true, subscription_backend: 'native', features: {} })

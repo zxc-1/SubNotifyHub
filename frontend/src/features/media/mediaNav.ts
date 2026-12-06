@@ -89,7 +89,7 @@ export function shellModules(native: boolean, group: ShellGroup, subscriptions =
   ]
 }
 
-/** 订阅的二级分段：列表和设置（详情页有自己的返回链接，不算在里面） */
+/** 订阅的二级分段：列表、设置、TMDB 智能目录（详情页有自己的返回链接，不算在里面） */
 export function subscriptionPages(): NavItem[] {
   return [
     { to: '/admin/subscriptions', label: '订阅', match: (p) => p === '/admin/subscriptions' },
@@ -97,6 +97,11 @@ export function subscriptionPages(): NavItem[] {
       to: '/admin/subscriptions/settings',
       label: '设置',
       match: startsWith('/admin/subscriptions/settings'),
+    },
+    {
+      to: '/admin/subscriptions/smart-dirs',
+      label: '智能目录',
+      match: startsWith('/admin/subscriptions/smart-dirs'),
     },
   ]
 }
