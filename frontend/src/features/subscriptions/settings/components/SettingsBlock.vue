@@ -85,6 +85,10 @@ defineProps<{ section: string; title: string; hint?: string; error?: string }>()
   gap: 8px;
   min-width: 0;
 }
+/* 分段按钮按内容宽，不跟着撑满一行 */
+.ss-block-body :deep(.ss-control > .m-seg) {
+  align-self: flex-start;
+}
 .ss-block-body :deep(.ss-note) {
   margin: 0;
   font-size: var(--fs-xs);
@@ -113,8 +117,9 @@ defineProps<{ section: string; title: string; hint?: string; error?: string }>()
   font-size: var(--fs-sm);
   color: var(--m-text-2);
 }
+/* 放得下「按全局（100）」这样的占位 */
 .ss-block-body :deep(.ss-num input) {
-  width: 96px;
+  width: 9em;
 }
 @media (max-width: 768px) {
   .ss-block {

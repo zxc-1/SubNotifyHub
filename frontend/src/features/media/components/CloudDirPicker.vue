@@ -41,7 +41,10 @@ const props = withDefaults(
     accounts: CloudAccountView[]
     modelValue: DirTarget | null
     disabled?: boolean
-    /** 只改一个账号的目录、前面已经写了是哪个账号时（订阅设置的每个账号的默认目录），不显示账号下拉 */
+    /**
+     * 只改一个账号的默认目录、前面已经写了是哪个账号时（订阅设置的每个账号的默认目录）：
+     * 不显示账号下拉，目录也不再写「账号默认目录」
+     */
     hideAccount?: boolean
   }>(),
   { disabled: false, hideAccount: false },
@@ -78,7 +81,7 @@ const label = computed(() => {
       .map((c) => c.name)
       .join(' / ')
   }
-  if (account.value && target.root_id === account.value.default_root_id) {
+  if (!props.hideAccount && account.value && target.root_id === account.value.default_root_id) {
     return `账号默认目录（ID ${target.root_id}）`
   }
   return `目录 ID ${target.root_id}`
