@@ -12,4 +12,10 @@ describe('订阅的路由', () => {
     expect(detail.params.id).toBe('sub_1')
     expect(detail.meta).toMatchObject({ title: '订阅详情', group: 'media' })
   })
+
+  it('设置是单独一页，不会被当成 ID 叫 settings 的订阅详情', () => {
+    const settings = router.resolve('/admin/subscriptions/settings')
+    expect(settings.name).toBe('subscription-settings')
+    expect(settings.meta).toMatchObject({ title: '订阅设置', group: 'media' })
+  })
 })

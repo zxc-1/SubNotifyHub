@@ -4,6 +4,8 @@
 // 默认目录 target 要 binding_id、root_id 成对提交（后端会核验目录）。所以每个字段记下它在配置里的路径，
 // 只提交改过的字段；409 以后按路径判断冲突（同任务中心设置 features/tasks/taskSettings.ts）。
 // 校验范围照抄后端 SubscriptionDefaults / ValidationBudgetOverride / SubscriptionCleanupConfig，最终以服务端为准。
+// 页面上的草稿是响应式代理，子组件发出的新对象里也可能套着代理，structuredClone 克隆不了，
+// 所以复制一律走 JSON（取值都是字符串、数字、布尔、null、数组和普通对象）。
 import type {
   MediaConfig,
   OrganizationConfig,
@@ -93,6 +95,15 @@ export function defaultDraft(): SettingsDraft {
   }
 }
 
+function copy<T>(value: T): T {
+  return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T)
+}
+
+/** 草稿的一份拷贝（撤销修改时用底稿换回草稿） */
+export function copyDraft(draft: SettingsDraft): SettingsDraft {
+  return copy(draft)
+}
+
 export function draftFromConfig(config: MediaConfig): SettingsDraft {
   const base = defaultDraft()
   const defaults = config.subscription_defaults ?? ({} as Partial<SubscriptionDefaults>)
@@ -138,7 +149,7 @@ export function draftFromConfig(config: MediaConfig): SettingsDraft {
         }
       : base.cleanup,
   }
-  return structuredClone(draft)
+  return copy(draft)
 }
 
 // ---- 字段和它在配置里的路径 ----
@@ -288,7 +299,7 @@ export function buildPatch(base: SettingsDraft, draft: SettingsDraft): Record<st
       node[part] ??= {}
       node = node[part] as Record<string, unknown>
     }
-    node[f.path[f.path.length - 1]] = structuredClone(value)
+    node[f.path[f.path.length - 1]] = copy(value)
   }
   return patch
 }
@@ -311,10 +322,10 @@ export function withChanges(
   source: SettingsDraft,
   paths: readonly FieldPath[],
 ): SettingsDraft {
-  const next = structuredClone(target)
+  const next = copy(target)
   const wanted = new Set(paths.map(keyOf))
   for (const f of FIELDS) {
-    if (wanted.has(keyOf(f.path))) f.set(next, structuredClone(f.get(source)))
+    if (wanted.has(keyOf(f.path))) f.set(next, copy(f.get(source)))
   }
   return next
 }
@@ -368,18 +379,23 @@ const LABELS: Record<string, string> = {
   [`${SD}.space_guard.min_free_bytes`]: '最小剩余空间',
   'organization.season_directory_format': '季目录格式',
   'organization.year_strategy': '剧集年份',
-  [`${SD}.cleanup.archive_cloud`]: '删除订阅时删云文件',
-  [`${SD}.cleanup.archive_strm`]: '删除订阅时删 STRM',
-  [`${SD}.cleanup.mode`]: '删除文件按全局还是按账号',
-  [`${SD}.cleanup.accounts`]: '按账号删除文件',
-  [`${SD}.cleanup.upgrade_cloud`]: '替换低质量版本时删云文件',
-  [`${SD}.cleanup.upgrade_strm`]: '替换低质量版本时删 STRM',
-  [`${SD}.cleanup.upgrade_accounts`]: '按账号替换低质量版本',
-  [`${SD}.cleanup.inactive_days`]: '多久没更新自动删除',
+  [`${SD}.cleanup.archive_cloud`]: '归档时删网盘文件',
+  [`${SD}.cleanup.archive_strm`]: '归档时删 STRM',
+  [`${SD}.cleanup.mode`]: '归档清理按全局还是按账号',
+  [`${SD}.cleanup.accounts`]: '按账号的归档清理',
+  [`${SD}.cleanup.upgrade_cloud`]: '换更好版本时删旧的网盘文件',
+  [`${SD}.cleanup.upgrade_strm`]: '换更好版本时删旧的 STRM',
+  [`${SD}.cleanup.upgrade_accounts`]: '按账号换更好的版本',
+  [`${SD}.cleanup.inactive_days`]: '多久没新文件自动归档',
 }
 
+/** 比字段更深的路径（例如列表里的某一项）用字段的名字；认不出的原样显示 */
 export function fieldLabel(path: FieldPath): string {
-  return LABELS[keyOf(path)] ?? keyOf(path)
+  for (let n = path.length; n > 0; n--) {
+    const label = LABELS[keyOf(path.slice(0, n))]
+    if (label) return label
+  }
+  return keyOf(path)
 }
 
 // ---- 校验 ----
@@ -395,6 +411,10 @@ function validTimeZone(zone: string): boolean {
 
 const positiveOrNull = (v: number | null) => v === null || (Number.isInteger(v) && v > 0)
 
+/** 后端 SearchKeywords：最多 5 个，每个 1～100 字（去掉两头空格以后） */
+export const MAX_SEARCH_KEYWORDS = 5
+const MAX_KEYWORD_LENGTH = 100
+
 /** 提交前在前端能查出来的；其余交给后端（422 的字段对到分区，见 sectionOfPath） */
 export function validateSettings(d: SettingsDraft): Partial<Record<SettingsSection, string>> {
   const errors: Partial<Record<SettingsSection, string>> = {}
@@ -409,19 +429,25 @@ export function validateSettings(d: SettingsDraft): Partial<Record<SettingsSecti
     max_valid_discovered: valid,
     interval_seconds: gap,
   } = d.validation
+  const search: string[] = []
   if (
     !positiveOrNull(attempted) ||
     !positiveOrNull(valid) ||
     (gap !== null && !(Number.isFinite(gap) && gap >= 0))
   ) {
-    errors.search = '验链次数要填正整数，间隔要填不小于 0 的秒数（空着按全局）'
+    search.push('验链次数要填正整数，间隔要填不小于 0 的秒数（空着按全局）')
   }
+  const words = d.search_keywords
+  if (words.length > MAX_SEARCH_KEYWORDS || words.some((w) => w.length > MAX_KEYWORD_LENGTH)) {
+    search.push(`搜索关键词最多 ${MAX_SEARCH_KEYWORDS} 个，每个不超过 ${MAX_KEYWORD_LENGTH} 字`)
+  }
+  if (search.length > 0) errors.search = search.join('；')
   const { min_bytes: min, max_bytes: max } = d.files
   if (min !== null && max !== null && min > max) errors.files = '最小文件不能比最大文件还大'
   if (!(d.space.min_free_bytes >= 0)) errors.space = '最小剩余空间不能是负数'
   const days = d.cleanup.inactive_days
   if (days !== null && !(Number.isInteger(days) && days >= 1 && days <= 3650)) {
-    errors.cleanup = '自动删除的天数填 1～3650（空着是不自动删除）'
+    errors.cleanup = '自动归档的天数填 1～3650（空着是不自动归档）'
   }
   return errors
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { reactive } from 'vue'
 import {
   buildPatch,
   changedPaths,
@@ -138,7 +139,7 @@ describe('订阅设置的草稿', () => {
       search: '验链次数要填正整数，间隔要填不小于 0 的秒数（空着按全局）',
       files: '最小文件不能比最大文件还大',
       space: '最小剩余空间不能是负数',
-      cleanup: '自动删除的天数填 1～3650（空着是不自动删除）',
+      cleanup: '自动归档的天数填 1～3650（空着是不自动归档）',
     })
     const integer = structuredClone(d)
     integer.cleanup.inactive_days = 7.5
@@ -188,10 +189,53 @@ describe('订阅设置的草稿', () => {
     expect(sectionOfPath('cron')).toBe('schedule')
     expect(sectionOfPath('subscription_defaults.target.root_id')).toBe('target')
     expect(sectionOfPath('something_else')).toBe('other')
-    expect(fieldLabel(['subscription_defaults', 'cleanup', 'accounts'])).toBe('按账号删除文件')
+    expect(fieldLabel(['subscription_defaults', 'cleanup', 'accounts'])).toBe('按账号的归档清理')
     expect(fieldLabel(['cron'])).toBe('默认定时')
     expect(fieldLabel(['subscription_defaults', 'validation_budget', 'interval_seconds'])).toBe(
       '验链间隔',
     )
+    // 比字段更深的路径（列表里的某一项）用字段的名字
+    expect(fieldLabel(['subscription_defaults', 'file_filter', 'extensions', '0'])).toBe('文件格式')
+    expect(fieldLabel(['subscription_defaults', 'cleanup'])).toBe('subscription_defaults.cleanup')
+  })
+
+  it('搜索关键词照后端：最多 5 个，每个不超过 100 字', () => {
+    const d = draftFromConfig(makeMediaConfig())
+    d.search_keywords = ['一', '二', '三', '四', '五']
+    expect(validateSettings(d)).toEqual({})
+    d.search_keywords = [...d.search_keywords, '六']
+    expect(validateSettings(d).search).toBe('搜索关键词最多 5 个，每个不超过 100 字')
+    d.search_keywords = ['长'.repeat(100)]
+    expect(validateSettings(d)).toEqual({})
+    d.search_keywords = ['长'.repeat(101)]
+    expect(validateSettings(d).search).toBe('搜索关键词最多 5 个，每个不超过 100 字')
+    // 两种错误一起时都写上
+    d.validation.max_attempted = 0
+    expect(validateSettings(d).search).toBe(
+      '验链次数要填正整数，间隔要填不小于 0 的秒数（空着按全局）；搜索关键词最多 5 个，每个不超过 100 字',
+    )
+  })
+
+  it('页面上的草稿是 Vue 的响应式代理：取草稿、拼补丁、搬改动都不受影响', () => {
+    const config = reactive(
+      makeMediaConfig({
+        subscription_defaults: makeSubscriptionDefaults({ search_keywords: ['老白'] }),
+      }),
+    )
+    const base = reactive(draftFromConfig(config))
+    const draft = reactive(draftFromConfig(config))
+    // 子组件发出来的新对象里套着代理（{ ...props.modelValue } 展开时取到的是代理）
+    draft.files = { ...draft.files, extensions: draft.search_keywords }
+    draft.cleanup.accounts = { binding_115: true }
+    expect(buildPatch(base, draft)).toEqual({
+      subscription_defaults: {
+        file_filter: { extensions: ['老白'] },
+        cleanup: { accounts: { binding_115: true } },
+      },
+    })
+    const moved = withChanges(base, draft, changedPaths(base, draft))
+    expect(moved.files.extensions).toEqual(['老白'])
+    draft.cleanup.accounts.binding_115 = false
+    expect(moved.cleanup.accounts).toEqual({ binding_115: true })
   })
 })

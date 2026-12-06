@@ -290,6 +290,9 @@ const REASONS: Record<string, string> = {
   CRAWLER_POOL_UNAVAILABLE: '采集库不可用',
   SOURCE_DISABLED: '来源已关闭',
   SOURCE_REMOVED: '来源已移除',
+  // 保存订阅设置时的来源提醒（application/usecases/subscription_entrypoints.py 的 normalize_legacy_search）
+  SEARCH_CHANNEL_UNAVAILABLE: '频道没配好，跳过了',
+  SEARCH_SOURCE_UNSUPPORTED: '不支持这个来源，跳过了',
   UPSTREAM_TIMEOUT: '上游超时',
   SOURCE_REVISION_CHANGED: '核验期间链接被改过',
   // 候选
@@ -350,6 +353,13 @@ const SEARCH_SOURCES: Record<string, string> = {
 
 export function searchSourceLabel(id: string): string {
   return SEARCH_SOURCES[id] ?? id
+}
+
+/** PATCH /config 改了搜索来源时的 warnings[]：source 是来源 ID，认不出的来源写成「#第几个」 */
+export function sourceWarningText(warning: { source: string; code: string }): string {
+  const position = /^#(\d+)$/.exec(warning.source)
+  const source = position ? `第 ${position[1]} 个来源` : searchSourceLabel(warning.source)
+  return `${source}：${reasonText(warning.code)}`
 }
 
 const BATCH_RUN: Record<string, Labeled> = {

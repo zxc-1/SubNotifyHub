@@ -102,6 +102,11 @@ describe('CronField：预设加原始表达式', () => {
     await w.setProps({ nextRunAt: '2026-12-04T16:00:00Z' })
     expect(w.find('[data-test="cron-next"]').text()).toContain('下次运行')
   })
+
+  it('默认值这类没有下次运行的地方可以不写下次运行', () => {
+    const w = mount(CronField, { props: { modelValue: '0 */6 * * *', hideNext: true } })
+    expect(w.find('[data-test="cron-next"]').exists()).toBe(false)
+  })
 })
 
 describe('OrderedToggleList：可排序、可逐项启停', () => {

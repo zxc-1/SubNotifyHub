@@ -89,6 +89,18 @@ export function shellModules(native: boolean, group: ShellGroup, subscriptions =
   ]
 }
 
+/** 订阅的二级分段：列表和设置（详情页有自己的返回链接，不算在里面） */
+export function subscriptionPages(): NavItem[] {
+  return [
+    { to: '/admin/subscriptions', label: '订阅', match: (p) => p === '/admin/subscriptions' },
+    {
+      to: '/admin/subscriptions/settings',
+      label: '设置',
+      match: startsWith('/admin/subscriptions/settings'),
+    },
+  ]
+}
+
 /** 任务中心的二级分段 */
 export function taskCenterPages(): NavItem[] {
   return [

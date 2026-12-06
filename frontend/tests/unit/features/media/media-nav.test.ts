@@ -3,6 +3,7 @@ import {
   hotlistPages,
   shellGroup,
   shellModules,
+  subscriptionPages,
   taskCenterPages,
   topTabs,
 } from '@/features/media/mediaNav'
@@ -96,6 +97,16 @@ describe('taskCenterPages', () => {
     expect(active(pages, '/admin/tasks')).toEqual(['调度台'])
     expect(active(pages, '/admin/tasks/deliveries')).toEqual(['投递记录'])
     expect(active(pages, '/admin/tasks/settings')).toEqual(['设置'])
+  })
+})
+
+describe('subscriptionPages', () => {
+  it('订阅分订阅列表和设置；详情页两个都不算', () => {
+    const pages = subscriptionPages()
+    expect(labels(pages)).toEqual(['订阅', '设置'])
+    expect(active(pages, '/admin/subscriptions')).toEqual(['订阅'])
+    expect(active(pages, '/admin/subscriptions/settings')).toEqual(['设置'])
+    expect(active(pages, '/admin/subscriptions/sub_1')).toEqual([])
   })
 })
 
