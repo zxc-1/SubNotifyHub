@@ -79,6 +79,30 @@ const routes: RouteRecordRaw[] = [
     meta: { title: 'TMDB 智能目录', group: 'media' },
   },
   {
+    path: '/admin/strm',
+    name: 'strm',
+    component: () => import('@/features/strm/StrmTasksPage.vue'),
+    meta: { title: 'STRM', group: 'media' },
+  },
+  {
+    path: '/admin/strm/artifacts',
+    name: 'strm-artifacts',
+    component: () => import('@/features/strm/StrmArtifactsPage.vue'),
+    meta: { title: 'STRM 产物', group: 'media' },
+  },
+  {
+    path: '/admin/strm/share-playback',
+    name: 'strm-share-playback',
+    component: () => import('@/features/strm/StrmSharePlaybackPage.vue'),
+    meta: { title: '分享播放', group: 'media' },
+  },
+  {
+    path: '/admin/strm/settings',
+    name: 'strm-settings',
+    component: () => import('@/features/strm/StrmSettingsPage.vue'),
+    meta: { title: 'STRM 设置', group: 'media' },
+  },
+  {
     path: '/admin/subscriptions/:id',
     name: 'subscription-detail',
     component: () => import('@/features/subscriptions/SubscriptionDetailPage.vue'),

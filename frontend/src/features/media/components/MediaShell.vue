@@ -12,6 +12,7 @@ import {
   hotlistPages,
   shellGroup,
   shellModules,
+  strmPages,
   subscriptionPages,
   taskCenterPages,
   type NavItem,
@@ -51,6 +52,7 @@ const rapidLive = computed(() => props.live.rapid ?? activity.rapid.value)
 const route = useRoute()
 const native = computed(() => mediaCaps.available)
 const subscriptions = computed(() => mediaCaps.feature('subscriptions').available)
+const strm = computed(() => mediaCaps.feature('strm').available)
 const group = computed(() => shellGroup(route.path))
 // 「任务中心」的进行中小圆点：任务中心页自己传 live.tasks；别的页（如秒传页）按 /health 的任务计数
 watch(
@@ -68,7 +70,7 @@ function isLive(item: NavItem): boolean {
 }
 
 const modules = computed(() =>
-  shellModules(native.value, group.value, subscriptions.value).map((item) => ({
+  shellModules(native.value, group.value, subscriptions.value, strm.value).map((item) => ({
     ...item,
     live: isLive(item),
   })),
@@ -79,7 +81,7 @@ const tabsLabel = computed(() => {
 })
 
 // 二级分段：热榜三个子页；任务中心（只在原生可用时存在）的调度台 / 投递记录 / 设置；
-// 原生订阅的列表和设置（详情页不显示）
+// 原生订阅的列表和设置（详情页不显示）；STRM 的四个子页
 const subnav = computed(() => {
   if (route.path.startsWith('/admin/hotlist'))
     return {
@@ -91,6 +93,8 @@ const subnav = computed(() => {
   const subs = subscriptionPages()
   if (subscriptions.value && subs.some((p) => p.match(route.path)))
     return { pages: subs, label: '订阅子页面' }
+  if (strm.value && route.path.startsWith('/admin/strm'))
+    return { pages: strmPages(), label: 'STRM 子页面' }
   return null
 })
 const isCurrent = (item: NavItem) => item.match(route.path)
