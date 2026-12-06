@@ -475,6 +475,9 @@ function placeholderOf(field: string, choices: Choices): string {
   font-size: var(--fs-sm);
   color: var(--m-text);
 }
+.sde-check input {
+  accent-color: var(--accent);
+}
 .sde-cond {
   display: flex;
   flex-direction: column;
