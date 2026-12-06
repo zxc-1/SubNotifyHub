@@ -3,9 +3,10 @@
 // 一个任务一行：账号、定时、上次结果、立即运行（开着的映射都跑全量）、编辑、运行记录、归档；
 // 下面每条映射一行：开关、云盘目录 → 输出目录、产物数、单独跑全量 / 修复（用这条映射的 profile）。
 // 开关映射时整张映射表一起提交（后端 path_mappings 整个替换）。
+// 新建 / 编辑用抽屉（StrmTaskEditor）：保存失败时抽屉留着，原因写在里面；没收到结果时关掉抽屉，顶部接手。
 // 后端事实（strm_tasks.py、strm.py 的 trigger）：任务的「启用」只管定时，停用了照样能手动运行；
 // 单条映射的全量要 profile 开着，修复不要求；增量要指定文件（生活事件、订阅流水线用），这里不给。
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import Drawer from '@/components/Drawer.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorCard from '@/components/ErrorCard.vue'
@@ -16,14 +17,18 @@ import JobRunList from '@/features/media/components/JobRunList.vue'
 import JobStatus from '@/features/media/components/JobStatus.vue'
 import UnknownOutcome from '@/features/media/components/UnknownOutcome.vue'
 import JobDrawer from '@/features/tasks/components/JobDrawer.vue'
+import { useToast } from '@/composables/useToast'
 import type { StrmProfileView, StrmTaskView } from '@/types/media'
 import { useStrmApi } from '../api'
 import { dirLabel, scheduleText } from '../strmView'
+import type { DraftErrors, TaskSave } from '../taskDraft'
 import { useStrmTasks } from '../useStrmTasks'
+import StrmTaskEditor from './StrmTaskEditor.vue'
 
 const api = useStrmApi()
+const toast = useToast()
 const store = useStrmTasks()
-const { loading, loadError, accounts, counts, busy, pending, rows } = store
+const { loading, loadError, accounts, defaults, counts, busy, pending, rows } = store
 onMounted(() => void store.load())
 
 const now = ref(Date.now())
@@ -50,6 +55,43 @@ function showHistory(task: StrmTaskView): void {
   historyOf.value = task
   historyKey.value++
 }
+// ---- 新建、编辑 ----
+/** 正在编辑哪个任务；id 是 null 时是新建 */
+const editing = ref<{ id: string | null } | null>(null)
+const editingTask = computed(() => {
+  const id = editing.value?.id
+  return id ? (store.tasks.value.find((t) => t.task_id === id) ?? null) : null
+})
+const saveError = ref<string | null>(null)
+const saveErrors = ref<DraftErrors>({})
+const saving = ref(false)
+
+function openEditor(task: StrmTaskView | null): void {
+  saveError.value = null
+  saveErrors.value = {}
+  editing.value = { id: task?.task_id ?? null }
+}
+
+async function onSave(save: TaskSave): Promise<void> {
+  saving.value = true
+  const result = await store.saveTask(editingTask.value, save)
+  saving.value = false
+  if (result.ok || result.unknown) {
+    editing.value = null
+    return
+  }
+  saveError.value = result.message ?? null
+  saveErrors.value = result.errors ?? {}
+}
+
+// 编辑着的任务在重新读取后不见了（别处归档了）：关掉表单
+watch(editingTask, (task) => {
+  if (editing.value?.id && !task) {
+    editing.value = null
+    toast.warn('这个任务已经不在了（可能被归档了）')
+  }
+})
+
 const mappingTitle = (task: StrmTaskView, index: number) => `${task.name} · 映射 ${index + 1}`
 const hasEnabled = (task: StrmTaskView) => (task.path_mappings ?? []).some((m) => m.enabled)
 const NO_PROFILE = '任务保存成功后才能单独运行'
@@ -89,6 +131,15 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
           文件，一个目录一条映射；「立即运行」把开着的映射都全量生成一遍。
         </p>
       </div>
+      <button
+        type="button"
+        class="m-btn m-btn-primary"
+        data-action="new-task"
+        :disabled="loading"
+        @click="openEditor(null)"
+      >
+        <Icon name="plus" :size="15" />新建任务
+      </button>
     </header>
 
     <UnknownOutcome
@@ -114,6 +165,14 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
       title="还没有 STRM 任务"
       description="新建一个任务，选网盘账号和要生成的目录。"
     >
+      <button
+        type="button"
+        class="m-btn m-btn-sm m-btn-primary"
+        data-action="new-task"
+        @click="openEditor(null)"
+      >
+        新建任务
+      </button>
     </EmptyState>
     <ul v-else class="st-list">
       <li
@@ -169,6 +228,15 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
               @click="store.runTask(r.task)"
             >
               <Icon name="play" :size="14" />立即运行
+            </button>
+            <button
+              type="button"
+              class="m-btn m-btn-sm m-btn-glass"
+              data-action="edit"
+              :disabled="busy[r.task.task_id]"
+              @click="openEditor(r.task)"
+            >
+              <Icon name="edit" :size="14" />编辑
             </button>
             <button
               type="button"
@@ -273,6 +341,17 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
       </div>
     </Drawer>
     <JobDrawer :job-id="openJob" :now="now" @close="openJob = null" />
+    <StrmTaskEditor
+      :open="editing !== null"
+      :task="editingTask"
+      :accounts="accounts"
+      :defaults="defaults"
+      :busy="saving"
+      :error="saveError"
+      :server-errors="saveErrors"
+      @close="editing = null"
+      @save="onSave"
+    />
   </section>
 </template>
 

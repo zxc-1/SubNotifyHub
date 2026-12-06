@@ -1,10 +1,63 @@
 // STRM 页的夹具：取值照后端 strm/task_models.py、routes_media_strm.py、routes_media_share_playback.py
 import type {
+  ConfigView,
+  MediaConfig,
   SharePlaybackCopy,
   StrmArtifactView,
   StrmTaskView,
   StrmUrlParameterView,
 } from '@/types/media'
+import { makeConfigView } from './settings'
+
+type StrmConfig = NonNullable<MediaConfig['strm']>
+type PlaybackConfig = NonNullable<MediaConfig['playback']>
+
+/** STRM 设置：照 config.py 的 StrmConfig 默认值，播放地址填一个 */
+export function makeStrmConfig(overrides: Partial<StrmConfig> = {}): StrmConfig {
+  return {
+    base_url: 'http://10.0.0.2:8000',
+    simple_naming: true,
+    play_mode: 'auto',
+    min_file_size_bytes: 0,
+    url_parameters: {},
+    ...overrides,
+  }
+}
+
+/** 分享播放和并发：照 config.py 的 PlaybackConfig 默认值 */
+export function makePlaybackConfig(overrides: Partial<PlaybackConfig> = {}): PlaybackConfig {
+  return {
+    max_streams: 4,
+    max_total_bytes_per_second: 0,
+    concurrent_copy_enabled: false,
+    copy_roots: {},
+    share_output_root: null,
+    share_target_path: '/分享播放',
+    cleanup_enabled: false,
+    cleanup_cron: '0 3 * * *',
+    copy_retention_days: 7,
+    ...overrides,
+  }
+}
+
+/** 带 STRM、播放和任务超时（JobsConfig 默认值）的全局配置 */
+export function makeStrmConfigView(revision = 9, overrides: Partial<MediaConfig> = {}): ConfigView {
+  return makeConfigView(revision, {
+    strm: makeStrmConfig(),
+    playback: makePlaybackConfig(),
+    jobs: {
+      default_timeout_seconds: 3600,
+      timeout_seconds_by_kind: {
+        'subscription.run': 3600,
+        'strm.generate': 10800,
+        'plan.execute.organize': 7200,
+        'maintenance.run.library_poster_refresh': 3600,
+        'maintenance.run.cloud_recycle_bin_clear': 1800,
+      },
+    },
+    ...overrides,
+  })
+}
 
 export function makeStrmTask(overrides: Partial<StrmTaskView> = {}): StrmTaskView {
   return {

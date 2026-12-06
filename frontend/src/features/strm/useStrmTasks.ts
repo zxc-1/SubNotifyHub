@@ -3,11 +3,14 @@
 // 每条映射的产物数用 GET /artifacts?profile_id=…&limit=1 的 total，读完列表后在后台慢慢补（同时最多 4 个）。
 // 动作都走写意图：409 版本冲突时重读这个任务并提示再操作一次；运行中改任务回 409 JOB_ALREADY_ACTIVE；
 // 没收到结果时页面顶部提示，可以用同一个请求再试，不再试就重新读取。
+// 新建 / 编辑的保存（saveTask）把失败的原因交回表单：版本冲突时重读、表单留着；后端 422 的字段对到表单。
+// 表单要的全局设置（默认播放地址、任务超时）读 /config，没读到不影响列表，表单就不带默认值。
 import { computed, reactive, ref, shallowRef } from 'vue'
 import { ApiError } from '@/api/errors'
 import { useMediaDirectoriesApi } from '@/api/media/directories'
 import { describeMediaError, type MediaErrorView } from '@/api/media/errors'
 import { forgetPending, WriteOutcomeUnknownError, type WriteIntent } from '@/api/media/request'
+import { useMediaSystemApi } from '@/api/media/system'
 import { useConfirm } from '@/composables/useConfirm'
 import { useToast } from '@/composables/useToast'
 import type {
@@ -19,6 +22,14 @@ import type {
 } from '@/types/media'
 import { useStrmApi } from './api'
 import { looseProfiles, taskRows } from './strmView'
+import {
+  defaultsOf,
+  serverErrors,
+  submittedMappingIds,
+  type DraftErrors,
+  type StrmDefaults,
+  type TaskSave,
+} from './taskDraft'
 
 const PROFILE_PAGES = 20
 const COUNT_CONCURRENCY = 4
@@ -35,9 +46,27 @@ interface Pending {
   /** 写成后要做的（更新列表、提示） */
   done: (result: unknown) => void
 }
+
+/** 保存任务的结果：失败时的原因交回表单；没收到结果时（unknown）页面顶部接手 */
+export interface SaveResult {
+  ok: boolean
+  unknown?: boolean
+  message?: string
+  errors?: DraftErrors
+}
+
+const SAVE_CONFLICT =
+  '这个任务刚被别处改过，已经重新读取。你的改动还在，再点一次保存会按最新版本提交，同样几项会盖掉别处的改动。'
+const SAVE_MESSAGES: Record<string, string> = {
+  JOB_ALREADY_ACTIVE: '这个任务正在运行，等这一轮跑完再保存',
+  PATH_OUTSIDE_ALLOWED_ROOT:
+    '输出目录不在允许的范围内：要放在服务器 MEDIA_STRM_ALLOWED_ROOTS 设置的目录下',
+  CREDENTIAL_UNAVAILABLE: '这个网盘账号现在用不了：先到「配置 → 网盘」重新核验',
+}
 export function useStrmTasks() {
   const api = useStrmApi()
   const dirs = useMediaDirectoriesApi()
+  const system = useMediaSystemApi()
   const toast = useToast()
   const { confirm } = useConfirm()
 
@@ -46,6 +75,8 @@ export function useStrmTasks() {
   const tasks = shallowRef<StrmTaskView[]>([])
   const profiles = shallowRef<StrmProfileView[]>([])
   const accounts = shallowRef<CloudAccountView[]>([])
+  /** 表单用的全局设置；没读到是 null */
+  const defaults = shallowRef<StrmDefaults | null>(null)
   /** profile_id → 产物数；还没读到是 undefined，读失败是 null */
   const counts = reactive<Record<string, number | null>>({})
   /** 正在写的对象（任务 ID 或 profile ID） */
@@ -82,9 +113,19 @@ export function useStrmTasks() {
     await Promise.all(Array.from({ length: COUNT_CONCURRENCY }, worker))
   }
 
+  async function loadDefaults(): Promise<void> {
+    try {
+      defaults.value = defaultsOf(await system.config())
+    } catch {
+      // 只影响表单里的默认值说明，列表照常
+      defaults.value = null
+    }
+  }
+
   async function load(): Promise<void> {
     loading.value = true
     loadError.value = null
+    void loadDefaults()
     try {
       const [taskPage, profileList, accountList] = await Promise.all([
         api.tasks(),
@@ -218,6 +259,63 @@ export function useStrmTasks() {
     })
   }
 
+  function saveMessage(err: unknown, fields: number, general: string[]): string {
+    const code = err instanceof ApiError ? err.code : null
+    if (code && SAVE_MESSAGES[code]) return SAVE_MESSAGES[code]
+    if (fields > 0) {
+      return general.length > 0
+        ? `${describeMediaError(err).title}：${general.join('；')}`
+        : '有几项填得不对，看上面标红的地方'
+    }
+    return errorText(err)
+  }
+
+  /** 新建或保存一个任务；task 是修改时页面上最新的那份（版本号用它的） */
+  async function saveTask(task: StrmTaskView | null, save: TaskSave): Promise<SaveResult> {
+    let intent: WriteIntent<StrmTaskView>
+    if (save.kind === 'create') intent = api.createTaskIntent(save.definition)
+    else if (task) intent = api.patchTaskIntent(task, save.changes, task.name)
+    else return { ok: false, message: '这个任务已经不在了，关掉表单重新打开', errors: {} }
+    const done = (view: StrmTaskView) => {
+      replaceTask(view)
+      if (save.kind === 'create') toast.success(`已新建「${view.name}」，点「立即运行」开始生成`)
+      else {
+        toast.success(`「${view.name}」已保存`)
+        if ('base_url' in save.changes) {
+          toast.info('改了播放地址：在映射上点「修复」才会重写已经生成的文件')
+        }
+      }
+      void refresh()
+    }
+    const key = task?.task_id ?? 'new-task'
+    busy[key] = true
+    try {
+      done(await api.send(intent))
+      return { ok: true }
+    } catch (err) {
+      if (err instanceof WriteOutcomeUnknownError) {
+        pending.value = {
+          intent: intent as WriteIntent<unknown>,
+          done: done as (r: unknown) => void,
+        }
+        return { ok: false, unknown: true }
+      }
+      if (isCode(err, 'REVISION_CONFLICT')) {
+        await refresh()
+        return { ok: false, message: SAVE_CONFLICT, errors: {} }
+      }
+      const view = describeMediaError(err)
+      const mapped = serverErrors(view.fields, submittedMappingIds(save))
+      return {
+        ok: false,
+        message: saveMessage(err, view.fields.length, mapped.general),
+        errors: mapped.errors,
+      }
+    } finally {
+      busy[key] = false
+    }
+  }
+
   async function resend(): Promise<void> {
     const job = pending.value
     if (job) await act('pending', job.intent, job.done)
@@ -236,6 +334,7 @@ export function useStrmTasks() {
     tasks,
     profiles,
     accounts,
+    defaults,
     counts,
     busy,
     pending,
@@ -250,6 +349,7 @@ export function useStrmTasks() {
     toggleMapping,
     archiveTask,
     archiveProfile,
+    saveTask,
     resend,
     dismiss,
   }

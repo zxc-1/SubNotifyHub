@@ -3,7 +3,8 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { ApiError } from '@/api/errors'
 import { WriteOutcomeUnknownError } from '@/api/media/request'
 import { makeCloudAccount, makeStrmProfile } from '../../../fixtures/media/subscriptions'
-import { makeStrmTask } from '../../../fixtures/media/strm'
+import type { StrmTaskView } from '@/types/media'
+import { makeStrmConfigView, makeStrmTask } from '../../../fixtures/media/strm'
 
 const { strmIntents } =
   await vi.importActual<typeof import('@/features/strm/api')>('@/features/strm/api')
@@ -21,6 +22,11 @@ vi.mock('@/features/strm/api', async (importOriginal) => ({
   useStrmApi: () => api,
 }))
 const dirs = { cloudAccounts: vi.fn() }
+const system = { config: vi.fn() }
+vi.mock('@/api/media/system', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/media/system')>()),
+  useMediaSystemApi: () => system,
+}))
 vi.mock('@/api/media/directories', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/media/directories')>()),
   useMediaDirectoriesApi: () => dirs,
@@ -36,6 +42,7 @@ const confirm = vi.fn()
 vi.mock('@/composables/useConfirm', () => ({ useConfirm: () => ({ confirm }) }))
 
 const { default: StrmTasks } = await import('@/features/strm/components/StrmTasks.vue')
+const { default: StrmTaskEditor } = await import('@/features/strm/components/StrmTaskEditor.vue')
 
 const TASK = makeStrmTask({
   task_id: 't1',
@@ -91,6 +98,7 @@ describe('STRM 任务列表', () => {
       api.artifacts,
       api.send,
       dirs.cloudAccounts,
+      system.config,
     ]) {
       fn.mockReset()
     }
@@ -100,6 +108,7 @@ describe('STRM 任务列表', () => {
     api.artifacts.mockResolvedValue({ items: [], next_cursor: null, total: 1234 })
     dirs.cloudAccounts.mockResolvedValue([makeCloudAccount({ default_root_id: '2345' })])
     confirm.mockResolvedValue(true)
+    system.config.mockResolvedValue(makeStrmConfigView())
   })
   afterEach(() => {
     wrapper?.unmount()
@@ -287,5 +296,182 @@ describe('STRM 任务列表', () => {
     await flushPromises()
     expect(api.history).toHaveBeenCalledWith('t1', { cursor: null, limit: 20 }, expect.anything())
     expect(w.find('[data-test="task-history"]').text()).toContain('还没跑过')
+  })
+
+  describe('新建和编辑', () => {
+    const editor = (w: VueWrapper) => w.findComponent(StrmTaskEditor)
+    const editorProps = (w: VueWrapper) =>
+      editor(w).props() as {
+        open: boolean
+        task: { task_id: string; revision: number } | null
+        defaults: unknown
+        error: string | null
+        serverErrors: Record<string, string>
+        busy: boolean
+      }
+    const DEFINITION = {
+      name: '115 剧集',
+      binding_id: 'binding_115',
+      base_url: '',
+      enabled: true,
+      schedule: { enabled: false, cron: '0 */6 * * *', timezone: 'Asia/Shanghai' },
+      path_mappings: [
+        { mapping_id: 'm1', cloud_root_id: '2345', output_root: '/strm/tv', enabled: true },
+      ],
+      postprocess: { emby_refresh: false, notify: false },
+      task_timeout_seconds: null,
+    }
+
+    it('新建：头上和空列表都有按钮；表单带上全局的默认地址和超时；建好关掉、列表多一条', async () => {
+      // 假后端：建好以后列表里有它
+      let list: StrmTaskView[] = []
+      api.tasks.mockImplementation(async () => ({ items: list, next_cursor: null, total: 0 }))
+      const w = await mountIt()
+      expect(w.find('[data-test="no-tasks"] [data-action="new-task"]').exists()).toBe(true)
+      await w.find('.st-head [data-action="new-task"]').trigger('click')
+      expect(editorProps(w)).toMatchObject({
+        open: true,
+        task: null,
+        defaults: { base_url: 'http://10.0.0.2:8000', timeout_seconds: 10800 },
+      })
+      const created = makeStrmTask({ task_id: 't9', name: '115 剧集', revision: 1 })
+      api.send.mockImplementationOnce(async () => {
+        list = [created]
+        return created
+      })
+      editor(w).vm.$emit('save', { kind: 'create', definition: DEFINITION })
+      await flushPromises()
+      expect(sentBodies()).toEqual([['POST', '/api/media/strm-tasks', DEFINITION]])
+      expect(editorProps(w).open).toBe(false)
+      expect(toast.success).toHaveBeenCalledWith('已新建「115 剧集」，点「立即运行」开始生成')
+      expect(row(w, 't9').exists()).toBe(true)
+    })
+
+    it('编辑：只交改过的字段，带这个任务的版本；改了播放地址提示跑修复', async () => {
+      const w = await mountIt()
+      await row(w).find('[data-action="edit"]').trigger('click')
+      expect(editorProps(w).task?.task_id).toBe('t1')
+      api.send.mockResolvedValueOnce({ ...TASK, base_url: 'http://10.0.0.9', revision: 4 })
+      editor(w).vm.$emit('save', { kind: 'update', changes: { base_url: 'http://10.0.0.9' } })
+      await flushPromises()
+      expect(sentBodies()).toEqual([
+        [
+          'PATCH',
+          '/api/media/strm-tasks/t1',
+          { expected_revision: 3, base_url: 'http://10.0.0.9' },
+        ],
+      ])
+      expect(editorProps(w).open).toBe(false)
+      expect(toast.success).toHaveBeenCalledWith('「115 电影」已保存')
+      expect(toast.info).toHaveBeenCalledWith(
+        '改了播放地址：在映射上点「修复」才会重写已经生成的文件',
+      )
+    })
+
+    it('版本冲突：重新读取，表单留着并说明；再保存用最新的版本', async () => {
+      let current = TASK
+      api.tasks.mockImplementation(async () => ({ items: [current], next_cursor: null, total: 1 }))
+      const w = await mountIt()
+      await row(w).find('[data-action="edit"]').trigger('click')
+      current = { ...TASK, revision: 4 }
+      api.send.mockRejectedValueOnce(new ApiError('版本已变化', 409, 'REVISION_CONFLICT', {}))
+      editor(w).vm.$emit('save', { kind: 'update', changes: { name: '新名字' } })
+      await flushPromises()
+      expect(editorProps(w).open).toBe(true)
+      expect(editorProps(w).error).toContain('刚被别处改过')
+      expect(editorProps(w).task?.revision).toBe(4)
+      api.send.mockResolvedValueOnce({ ...current, name: '新名字', revision: 5 })
+      editor(w).vm.$emit('save', { kind: 'update', changes: { name: '新名字' } })
+      await flushPromises()
+      expect(sentBodies()[1]).toEqual([
+        'PATCH',
+        '/api/media/strm-tasks/t1',
+        { expected_revision: 4, name: '新名字' },
+      ])
+    })
+
+    it('后端 422 的字段对到表单；越界目录、运行中各有说法', async () => {
+      const w = await mountIt()
+      await row(w).find('[data-action="edit"]').trigger('click')
+      const mappings = [
+        { mapping_id: 'm2', cloud_root_id: '77', output_root: '/x', enabled: true },
+        { mapping_id: 'm1', cloud_root_id: '2345', output_root: '/strm/movies', enabled: true },
+      ]
+      api.send
+        .mockRejectedValueOnce(
+          new ApiError('请求字段不符合合同', 422, 'VALIDATION_ERROR', {
+            fields: [{ loc: ['body', 'path_mappings', 1, 'output_root'], type: 'string_too_long' }],
+          }),
+        )
+        .mockRejectedValueOnce(
+          new ApiError(
+            'STRM path is outside the approved output root',
+            422,
+            'PATH_OUTSIDE_ALLOWED_ROOT',
+            {},
+          ),
+        )
+        .mockRejectedValueOnce(
+          new ApiError('请先停止运行中的 STRM 任务', 409, 'JOB_ALREADY_ACTIVE', {}),
+        )
+      const save = async () => {
+        editor(w).vm.$emit('save', { kind: 'update', changes: { path_mappings: mappings } })
+        await flushPromises()
+      }
+      await save()
+      expect(Object.keys(editorProps(w).serverErrors)).toEqual(['mapping:m1:output_root'])
+      expect(editorProps(w).error).toBe('有几项填得不对，看上面标红的地方')
+      await save()
+      expect(editorProps(w).error).toContain('MEDIA_STRM_ALLOWED_ROOTS')
+      expect(editorProps(w).serverErrors).toEqual({})
+      await save()
+      expect(editorProps(w).error).toBe('这个任务正在运行，等这一轮跑完再保存')
+      expect(editorProps(w).open).toBe(true)
+      // 关掉再打开：上次的错不再显示
+      editor(w).vm.$emit('close')
+      await flushPromises()
+      expect(editorProps(w).open).toBe(false)
+      await row(w).find('[data-action="edit"]').trigger('click')
+      expect(editorProps(w)).toMatchObject({ open: true, error: null, serverErrors: {} })
+    })
+
+    it('保存后重新读取失败：列表先按返回的任务更新', async () => {
+      const w = await mountIt()
+      await row(w).find('[data-action="edit"]').trigger('click')
+      api.tasks.mockRejectedValue(new ApiError('boom', 500, 'INTERNAL_ERROR', {}))
+      api.send.mockResolvedValueOnce({ ...TASK, name: '115 电影 4K', revision: 4 })
+      editor(w).vm.$emit('save', { kind: 'update', changes: { name: '115 电影 4K' } })
+      await flushPromises()
+      expect(row(w).find('.st-name').text()).toBe('115 电影 4K')
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('重新读取失败'))
+    })
+
+    it('没收到结果：关掉表单，顶部可以用同一个请求再试', async () => {
+      const w = await mountIt()
+      await w.find('.st-head [data-action="new-task"]').trigger('click')
+      api.send.mockImplementationOnce(async (intent: { state: string }) => {
+        intent.state = 'unknown'
+        throw new WriteOutcomeUnknownError(intent as never, new Error('timeout'))
+      })
+      editor(w).vm.$emit('save', { kind: 'create', definition: DEFINITION })
+      await flushPromises()
+      expect(editorProps(w).open).toBe(false)
+      expect(w.find('.m-unknown-outcome').text()).toContain('新建 STRM 任务：115 剧集')
+    })
+
+    it('全局设置没读到：列表照常，表单不带默认值；编辑中的任务被归档了就关掉表单', async () => {
+      system.config.mockRejectedValueOnce(new ApiError('boom', 500, 'INTERNAL_ERROR', {}))
+      const w = await mountIt()
+      expect(row(w).exists()).toBe(true)
+      await row(w).find('[data-action="edit"]').trigger('click')
+      expect(editorProps(w).defaults).toBeNull()
+      // 别处归档了：保存时冲突，重读后列表里没有它了
+      api.tasks.mockResolvedValue({ items: [], next_cursor: null, total: 0 })
+      api.send.mockRejectedValueOnce(new ApiError('版本已变化', 409, 'REVISION_CONFLICT', {}))
+      editor(w).vm.$emit('save', { kind: 'update', changes: { name: 'x' } })
+      await flushPromises()
+      expect(editorProps(w).open).toBe(false)
+      expect(toast.warn).toHaveBeenCalledWith('这个任务已经不在了（可能被归档了）')
+    })
   })
 })
