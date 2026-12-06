@@ -1,8 +1,10 @@
 <script setup lang="ts">
 // features/strm/components/StrmTasks.vue —— STRM 任务列表（设计 6.3）
 // 一个任务一行：账号、定时、上次结果、立即运行（开着的映射都跑全量）、编辑、运行记录、归档；
-// 下面每条映射一行：开关、云盘目录 → 输出目录、产物数、单独跑增量 / 修复（用这条映射的 profile）。
+// 下面每条映射一行：开关、云盘目录 → 输出目录、产物数、单独跑全量 / 修复（用这条映射的 profile）。
 // 开关映射时整张映射表一起提交（后端 path_mappings 整个替换）。
+// 后端事实（strm_tasks.py、strm.py 的 trigger）：任务的「启用」只管定时，停用了照样能手动运行；
+// 单条映射的全量要 profile 开着，修复不要求；增量要指定文件（生活事件、订阅流水线用），这里不给。
 import { computed, onMounted, ref } from 'vue'
 import Drawer from '@/components/Drawer.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -49,6 +51,14 @@ function showHistory(task: StrmTaskView): void {
   historyKey.value++
 }
 const mappingTitle = (task: StrmTaskView, index: number) => `${task.name} · 映射 ${index + 1}`
+const hasEnabled = (task: StrmTaskView) => (task.path_mappings ?? []).some((m) => m.enabled)
+const NO_PROFILE = '任务保存成功后才能单独运行'
+const fullTitle = (profile: StrmProfileView | null) =>
+  !profile
+    ? NO_PROFILE
+    : profile.enabled
+      ? '扫描这个云盘目录，重新生成这条映射'
+      : '这条映射关着，开了才能全量生成'
 const checked = (e: Event) => (e.target as HTMLInputElement).checked
 
 /** 开关是受控的：写完（成功或失败）都按最新的数据摆回去，失败时不会停在点过的样子 */
@@ -114,7 +124,10 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
         :data-task="r.task.task_id"
       >
         <div class="st-task-head">
-          <label class="st-switch" :title="r.task.enabled ? '停用这个任务' : '启用这个任务'">
+          <label
+            class="st-switch"
+            :title="r.task.enabled ? '停用后不再定时运行，手动运行不受影响' : '启用后按定时运行'"
+          >
             <input
               type="checkbox"
               role="switch"
@@ -140,7 +153,9 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
             <p class="st-meta">
               <span>{{ accountText(r.task.binding_id) }}</span>
               <span>{{
-                scheduleText(r.task.schedule ?? DEFAULT_SCHEDULE, r.task.next_run_at_ms)
+                r.task.enabled
+                  ? scheduleText(r.task.schedule ?? DEFAULT_SCHEDULE, r.task.next_run_at_ms)
+                  : '已停用，不定时运行'
               }}</span>
             </p>
           </div>
@@ -149,7 +164,8 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
               type="button"
               class="m-btn m-btn-sm m-btn-primary"
               data-action="run"
-              :disabled="busy[r.task.task_id] || !r.task.enabled"
+              :title="hasEnabled(r.task) ? '开着的映射都全量生成一遍' : '没有开着的映射'"
+              :disabled="busy[r.task.task_id] || !hasEnabled(r.task)"
               @click="store.runTask(r.task)"
             >
               <Icon name="play" :size="14" />立即运行
@@ -214,23 +230,19 @@ const mappingEnabled = (taskId: string, mappingId: string) =>
               <button
                 type="button"
                 class="m-btn m-btn-sm m-btn-ghost"
-                data-action="incremental"
-                :title="m.profile ? '只生成新增的文件' : '保存并跑过一次后才能单独运行'"
-                :disabled="!m.profile || busy[m.profile.profile_id]"
-                @click="
-                  m.profile && store.runProfile(m.profile, 'incremental', mappingTitle(r.task, i))
-                "
+                data-action="full"
+                :title="fullTitle(m.profile)"
+                :disabled="!m.profile?.enabled || busy[m.profile.profile_id]"
+                @click="m.profile && store.runProfile(m.profile, 'full', mappingTitle(r.task, i))"
               >
-                增量
+                全量
               </button>
               <button
                 type="button"
                 class="m-btn m-btn-sm m-btn-ghost"
                 data-action="repair"
                 :title="
-                  m.profile
-                    ? '按现在的设置重写已经生成的文件（改了播放地址后用）'
-                    : '保存并跑过一次后才能单独运行'
+                  m.profile ? '按现在的设置重写已经生成的文件（改了播放地址后用）' : NO_PROFILE
                 "
                 :disabled="!m.profile || busy[m.profile.profile_id]"
                 @click="m.profile && store.runProfile(m.profile, 'repair', mappingTitle(r.task, i))"

@@ -117,20 +117,33 @@ describe('STRM 任务列表', () => {
     expect(mapping(w, 'm1').text()).toContain('/strm/movies')
     expect(mapping(w, 'm1').find('[data-test="artifact-count"]').text()).toBe('产物 1,234')
     expect(api.artifacts).toHaveBeenCalledWith({ profile_id: 'p1', limit: 1 })
-    // 关着的映射没有 profile：不能单独运行
-    expect(
-      mapping(w, 'm2').find('[data-action="incremental"]').attributes('disabled'),
-    ).toBeDefined()
+    // 还没有 profile 的映射（没保存成功过）不能单独运行
+    for (const action of ['full', 'repair']) {
+      expect(
+        mapping(w, 'm3').find(`[data-action="${action}"]`).attributes('disabled'),
+      ).toBeDefined()
+    }
   })
 
-  it('停用的任务不能立即运行', async () => {
+  it('停用只是不定时：还能立即运行；没有开着的映射时不能运行', async () => {
     api.tasks.mockResolvedValue({
-      items: [{ ...TASK, enabled: false }],
+      items: [
+        { ...TASK, enabled: false },
+        makeStrmTask({
+          task_id: 't2',
+          name: '全关着',
+          path_mappings: [
+            { mapping_id: 'm1', cloud_root_id: '9', output_root: '/strm/x', enabled: false },
+          ],
+        }),
+      ],
       next_cursor: null,
-      total: 1,
+      total: 2,
     })
     const w = await mountIt()
-    expect(row(w).find('[data-action="run"]').attributes('disabled')).toBeDefined()
+    expect(row(w).find('.st-meta').text()).toContain('已停用，不定时运行')
+    expect(row(w).find('[data-action="run"]').attributes('disabled')).toBeUndefined()
+    expect(row(w, 't2').find('[data-action="run"]').attributes('disabled')).toBeDefined()
   })
 
   it('没有任务时说明，可以新建', async () => {
@@ -151,17 +164,37 @@ describe('STRM 任务列表', () => {
     expect(api.task).toHaveBeenCalledWith('t1')
   })
 
-  it('映射单独跑增量、修复：用这条映射的 profile 和它的版本', async () => {
+  it('映射单独跑全量、修复：用这条映射的 profile 和它的版本', async () => {
     api.send.mockResolvedValue(receipt())
     const w = await mountIt()
-    await mapping(w, 'm1').find('[data-action="incremental"]').trigger('click')
+    await mapping(w, 'm1').find('[data-action="full"]').trigger('click')
     await flushPromises()
     await mapping(w, 'm1').find('[data-action="repair"]').trigger('click')
     await flushPromises()
     expect(sentBodies()).toEqual([
-      ['POST', '/api/media/strm-profiles/p1/runs', { expected_revision: 5, mode: 'incremental' }],
+      ['POST', '/api/media/strm-profiles/p1/runs', { expected_revision: 5, mode: 'full' }],
       ['POST', '/api/media/strm-profiles/p1/runs', { expected_revision: 5, mode: 'repair' }],
     ])
+  })
+
+  it('关着的映射不能全量生成（后端只给开着的跑），修复可以', async () => {
+    api.profiles.mockResolvedValue({
+      items: [
+        PROFILE,
+        makeStrmProfile({
+          profile_id: 'p2',
+          mapping_set_id: 't1',
+          cloud_root_id: '77',
+          output_root: '/strm/docs',
+          enabled: false,
+        }),
+      ],
+      next_cursor: null,
+      total: 2,
+    })
+    const w = await mountIt()
+    expect(mapping(w, 'm2').find('[data-action="full"]').attributes('disabled')).toBeDefined()
+    expect(mapping(w, 'm2').find('[data-action="repair"]').attributes('disabled')).toBeUndefined()
   })
 
   it('开关：整个任务、单条映射（整张映射表一起提交）', async () => {
