@@ -19,6 +19,7 @@ import type {
   Re0Disconnect,
   SearchCredentialFields,
   SearchCredentialResponse,
+  SearchSourcePage,
 } from '@/types/media'
 import { createIntent, sendIntent, type WriteIntent } from './request'
 import { MEDIA_API } from './system'
@@ -149,6 +150,8 @@ export function mediaIntegrationsApi(api: ApiClient) {
     delivery: (eventId: string, signal?: AbortSignal) =>
       get<DeliveryView>(`/deliveries/${enc(eventId)}`, signal),
     re0Account: (signal?: AbortSignal) => get<Re0Account>('/search/re0/account', signal),
+    /** 每个搜索来源现在能不能用、走哪种方式（只读，看本机配置，不去站点搜） */
+    searchSources: (signal?: AbortSignal) => get<SearchSourcePage>('/search/sources', signal),
     ...integrationIntents,
     send: <T>(intent: WriteIntent<T>) => sendIntent(api, intent),
   }

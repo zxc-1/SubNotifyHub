@@ -1,0 +1,62 @@
+/* features/config/components/native/native.css —— 原生卡片里各卡片共用的几样东西
+ * 卡片正文由各卡片自己写，scoped 样式管不到别的组件，所以提示条、报错、版本号放这里，
+ * 都挂在 .native-card 下面，不影响配置页别处。 */
+
+.native-card .native-msg {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--state-warning) 40%, var(--border));
+  background: color-mix(in srgb, var(--state-warning) 8%, transparent);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text);
+}
+.native-card .native-rev {
+  margin-right: auto;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.native-card .form-error {
+  font-size: var(--fs-xs);
+  color: var(--state-error);
+}
+.native-card .native-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+.native-card .native-status[data-tone='ok'] {
+  border-color: color-mix(in srgb, var(--state-success) 40%, var(--border));
+}
+.native-card .native-status[data-tone='warn'] {
+  border-color: color-mix(in srgb, var(--state-warning) 40%, var(--border));
+}
+.native-card .native-status[data-tone='err'] {
+  border-color: color-mix(in srgb, var(--state-error) 45%, var(--border));
+}
+.native-card .native-status a {
+  color: var(--accent);
+  font-size: var(--fs-xs);
+}
+.native-card .native-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 22px;
+}
+.native-card .native-grid > .cfg-span {
+  grid-column: 1 / -1;
+}
+@media (max-width: 720px) {
+  .native-card .native-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

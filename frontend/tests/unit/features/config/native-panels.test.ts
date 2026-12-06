@@ -7,12 +7,20 @@ import { ApiClient } from '@/api/client'
 import { API_KEY } from '@/composables/useApi'
 import Cloud115Panel from '@/features/config/components/panels/Cloud115Panel.vue'
 import EmbyPanel from '@/features/config/components/panels/EmbyPanel.vue'
+import HdhivePanel from '@/features/config/components/panels/HdhivePanel.vue'
 import NotifierPanel from '@/features/config/components/panels/NotifierPanel.vue'
 import RapidPanel from '@/features/config/components/panels/RapidPanel.vue'
 import { makeCapabilities, makeHealth } from '../../../fixtures/media/jobs'
 import { makeEmbyServer, makeNotificationStatus } from '../../../fixtures/media/integrations'
+import { makeConfigView } from '../../../fixtures/media/settings'
 import { makeCloudAccount } from '../../../fixtures/media/subscriptions'
 import { fail, ok, routeFetch, type Handler } from './native-fetch'
+
+// HDHive 面板读 ?advanced=1；这里不挂路由
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => ({ query: {} }),
+}))
 
 const fetchMock = vi.fn<typeof fetch>()
 
@@ -21,6 +29,8 @@ const NATIVE: Record<string, Handler> = {
   'GET /api/media/health': () => ok(makeHealth()),
   'GET /api/media/emby/server': () => ok(makeEmbyServer()),
   'GET /api/media/config-tools/notifications/status': () => ok(makeNotificationStatus()),
+  'GET /api/media/config': () => ok(makeConfigView()),
+  'GET /api/media/search/sources': () => ok({ items: [], next_cursor: null, total: 0 }),
   'GET /api/media/cloud-accounts': () =>
     ok([
       makeCloudAccount(),
@@ -55,6 +65,7 @@ describe.each([
   ['115 网盘', Cloud115Panel, 'cloud-accounts'],
   ['秒传', RapidPanel, 'cloud-accounts'],
   ['通知器', NotifierPanel, 'notifications/status'],
+  ['HDHive', HdhivePanel, '/api/media/config'],
 ])('%s 面板', (_name, panel, path) => {
   it('原生后端不可用时没有原生卡片，也不读原生设置', async () => {
     const { w, calls } = mountPanel(panel, NOT_DEPLOYED)

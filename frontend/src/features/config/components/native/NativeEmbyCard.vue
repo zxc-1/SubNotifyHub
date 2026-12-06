@@ -68,7 +68,7 @@ onMounted(() => void emby.load())
     />
     <p v-if="message" class="native-msg" role="alert">{{ message }}</p>
 
-    <div v-if="draft" class="native-emby-grid">
+    <div v-if="draft" class="native-grid">
       <FieldSwitch
         id="native-emby-enabled"
         v-model="draft.enabled"
@@ -209,21 +209,6 @@ onMounted(() => void emby.load())
 </template>
 
 <style scoped>
-.native-msg {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--state-warning) 40%, var(--border));
-  background: color-mix(in srgb, var(--state-warning) 8%, transparent);
-  font-size: var(--fs-sm);
-  line-height: 1.6;
-  color: var(--text);
-}
-.native-emby-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 22px;
-}
 .native-emby-events {
   grid-column: 1 / -1;
   display: flex;
@@ -285,19 +270,5 @@ onMounted(() => void emby.load())
 .native-emby-sync-text small {
   color: var(--muted);
   line-height: 1.5;
-}
-.native-rev {
-  margin-right: auto;
-  font-size: var(--fs-xs);
-  color: var(--muted);
-}
-.form-error {
-  font-size: var(--fs-xs);
-  color: var(--state-error);
-}
-@media (max-width: 720px) {
-  .native-emby-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 </style>

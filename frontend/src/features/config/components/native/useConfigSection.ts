@@ -115,7 +115,8 @@ export function useConfigSection<D extends object>(opts: SectionOptions<D>) {
         : errorLine(err)
   }
 
-  async function send(intent: WriteIntent<ConfigView>): Promise<void> {
+  /** 写成了返回 true（调用方据此刷新相关的状态） */
+  async function send(intent: WriteIntent<ConfigView>): Promise<boolean> {
     saving.value = true
     message.value = null
     try {
@@ -128,27 +129,29 @@ export function useConfigSection<D extends object>(opts: SectionOptions<D>) {
       submitted.value = false
       server.value = {}
       toast.success(opts.saved)
+      return true
     } catch (err) {
       if (err instanceof WriteOutcomeUnknownError) {
         pending.value = intent
-        return
+        return false
       }
       pending.value = null
       await failed(err)
+      return false
     } finally {
       saving.value = false
     }
   }
 
-  async function save(): Promise<void> {
+  async function save(): Promise<boolean> {
     submitted.value = true
     const body = patch.value
-    if (saving.value || !body || Object.keys(local.value).length > 0) return
-    await send(system.configIntent(store.revision, body, opts.description))
+    if (saving.value || !body || Object.keys(local.value).length > 0) return false
+    return send(system.configIntent(store.revision, body, opts.description))
   }
 
-  async function resend(): Promise<void> {
-    if (pending.value) await send(pending.value)
+  async function resend(): Promise<boolean> {
+    return pending.value ? send(pending.value) : false
   }
 
   async function dismiss(): Promise<void> {

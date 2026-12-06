@@ -31,6 +31,7 @@ describe('集成总线的原生接口', () => {
     await api.notificationStatus()
     await api.delivery('evt/1')
     await api.re0Account()
+    await api.searchSources()
     const dirs = mediaDirectoriesApi(client as unknown as ApiClient)
     await dirs.accountUsage('b 1/2')
     expect(
@@ -41,6 +42,7 @@ describe('集成总线的原生接口', () => {
       ['/api/media/config-tools/notifications/status', undefined, true],
       ['/api/media/deliveries/evt%2F1', undefined, true],
       ['/api/media/search/re0/account', undefined, true],
+      ['/api/media/search/sources', undefined, true],
       ['/api/media/cloud-accounts/b%201%2F2/usage', undefined, true],
     ])
   })

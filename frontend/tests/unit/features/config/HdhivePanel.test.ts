@@ -146,6 +146,11 @@ beforeEach(() => {
   Object.values(toast).forEach((fn) => fn.mockClear())
   vi.stubGlobal('fetch', fetchMock)
   route(JOB, () => ok({ job: null }))
+  // 面板会问原生媒体后端在不在（资源搜索卡片）；这里按没部署，卡片不出现
+  route('GET /api/media/capabilities', () => ({
+    status: 404,
+    body: { success: false, error: { code: 'NOT_FOUND', message: 'Not Found' } },
+  }))
 })
 
 afterEach(() => {

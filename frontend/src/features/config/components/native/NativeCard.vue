@@ -5,6 +5,7 @@
 // 读取中、读取失败由卡片统一显示；正文和底部的保存按钮由各卡片自己放。
 import ErrorDetail from '@/features/media/components/ErrorDetail.vue'
 import '@/features/media/media.css'
+import './native.css'
 
 interface Props {
   title: string
