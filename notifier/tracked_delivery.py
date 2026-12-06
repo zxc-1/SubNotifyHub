@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from hashlib import sha256
 from html import escape
 
-from core.telegram_errors import tg_extract_retry_after
+from core.telegram_errors import tg_extract_retry_after, tg_not_sent
 from core.text_split import split_text
 from notifier.mediahelp.anti_loop import break_forward_triggers
 from notifier.notifier_factory import _parse_notifier_types
@@ -95,6 +95,9 @@ def _sent_receipt(part: DeliveryPart, response: dict | None) -> ChannelReceipt:
     message = response.get("result")
     if response.get("ok") is True and isinstance(message, dict) and type(message.get("message_id")) is int and message["message_id"] > 0:
         return ChannelReceipt(part.part_id, "sent", message_id=str(message["message_id"]))
+    if tg_not_sent(response):
+        # The request never reached Telegram, so sending it again cannot duplicate the message.
+        return ChannelReceipt(part.part_id, "rejected_before_send", code="TELEGRAM_NETWORK_UNAVAILABLE", retryable=True)
     status = response.get("error_code")
     if response.get("ok") is False and type(status) is int and 400 <= status < 500:
         return ChannelReceipt(

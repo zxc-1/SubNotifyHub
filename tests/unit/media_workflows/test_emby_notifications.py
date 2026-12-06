@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -83,6 +84,42 @@ async def test_notification_switch_keeps_ingest_monitor_without_notification_wor
     monkeypatch.setattr(webhook, "schedule_ingest_monitor", events.append)
     assert (await webhook.emby_webhook(Request())).status_code == 200
     assert events == [payload]
+
+
+@pytest.mark.asyncio
+async def test_emby_event_keeps_the_original_notification_while_the_native_runtime_is_not_ready(monkeypatch):
+    from api import webhook
+
+    asked, ingested, monitored = [], [], []
+
+    async def decision(payload, **_kwargs):
+        asked.append(payload)
+        raise AssertionError("a runtime that is not ready cannot read its Emby server settings")
+
+    async def ingest(notification, *, worker, **_kwargs):
+        ingested.append((notification, worker))
+        return SimpleNamespace(status="ACCEPTED", item_id="item-7", item_name="演示")
+
+    worker = object()
+    runtime = SimpleNamespace(enabled=True, ready=False, reason="MEDIA_KEY_MISSING", emby_servers=SimpleNamespace(webhook=decision), emby_deletions=None)
+    payload = {"Event": "library.new", "Item": {"Id": "item-7", "Type": "Movie"}, "Server": {"Id": "alpha"}}
+
+    class Request:
+        url = SimpleNamespace(path="/emby/webhook")
+        app = SimpleNamespace(state=SimpleNamespace(media_workflows=runtime, notifier_worker=worker))
+
+        async def json(self):
+            return payload
+
+    monkeypatch.setattr(webhook, "verify_emby_webhook", lambda req: None)
+    monkeypatch.setattr(webhook, "get_remote_ip", lambda req: "127.0.0.1")
+    monkeypatch.setattr(webhook, "get_ctx", lambda req: SimpleNamespace())
+    monkeypatch.setattr(webhook, "ingest_emby_webhook", ingest)
+    monkeypatch.setattr(webhook, "schedule_ingest_monitor", monitored.append)
+    response = await webhook.emby_webhook(Request())
+    assert response.status_code == 200
+    assert json.loads(response.body)["data"] == {"status": "ACCEPTED", "item_id": "item-7"}
+    assert ingested == [(payload, worker)] and monitored == [payload] and asked == []
 
 
 @pytest.mark.asyncio

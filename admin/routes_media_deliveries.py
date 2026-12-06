@@ -1,4 +1,4 @@
-"""Read durable channel receipts and retry a confirmed unsent delivery."""
+"""Read durable channel receipts, retry a confirmed unsent delivery, and resend an uncertain one on request."""
 
 from typing import Annotated, Literal
 
@@ -75,6 +75,24 @@ async def retry_delivery(
     user: str = Depends(get_admin_user),
 ):
     status, result = await get_ready_runtime(request).delivery_commands.retry(
+        request_context(request, user),
+        key,
+        event_id,
+        body.expected_revision,
+    )
+    return media_response(DeliveryReceipt.model_validate(result), status)
+
+
+@router.post("/deliveries/{event_id}/resend", response_model=ApiResponse[DeliveryReceipt], status_code=202)
+async def resend_delivery(
+    request: Request,
+    event_id: str,
+    body: Revision,
+    key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=256)],
+    user: str = Depends(get_admin_user),
+):
+    """Send again the parts whose outcome is unknown. A part that did arrive appears twice."""
+    status, result = await get_ready_runtime(request).delivery_commands.resend(
         request_context(request, user),
         key,
         event_id,

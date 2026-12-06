@@ -1,7 +1,7 @@
 """发消息类 Telegram 接口：说不准有没有送达时不自动重发，免得群里收到两条一样的通知。
 
 请求可能已经到了 Telegram（5xx、读/写阶段超时或连接中途断开）时只发一次，结果带 ``_delivery_unknown``；
-连接都没建起来（ConnectError/ConnectTimeout/PoolTimeout）、请求没写完（WriteError）或 429 时消息肯定没发出去，照常重试，
+连接都没建起来（ConnectError/ConnectTimeout/PoolTimeout）、代理没建起隧道（ProxyError）、请求没写完（WriteError）或 429 时消息肯定没发出去，照常重试，
 重试用完返回带 ``_not_sent`` 的失败结果。getMe/editMessage* 这类重复调用无害的接口保持原来的重试。
 """
 
@@ -19,7 +19,8 @@ import integrations.telegram_client as telegram
 _OK_BODY = {"ok": True, "result": {"message_id": 7}}
 # WriteTimeout 不算没发：超时只是不等了，没写完的部分还在 asyncio 的发送缓冲里，关连接前可能照样发完
 _MAYBE_DELIVERED_EXC = [httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.RemoteProtocolError]
-_NOT_SENT_EXC = [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.WriteError]
+# ProxyError：HTTP 代理拒绝 CONNECT 或 SOCKS 握手失败，隧道没建起来，请求根本没到 Telegram
+_NOT_SENT_EXC = [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.WriteError, httpx.ProxyError]
 _IDEMPOTENT_METHODS = ["getMe", "editMessageText", "setWebhook"]
 
 

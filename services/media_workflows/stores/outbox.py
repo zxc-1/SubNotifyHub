@@ -37,8 +37,21 @@ async def outbox_state_counts(db: Db) -> dict[str, int]:
     return dict(rows)
 
 
+# A part refused before it was sent (429, unreachable) is resent automatically: after the wait the channel asked for, but
+# no sooner than 30 s doubling up to 30 min, at most 12 times (about three and a half hours). After that it stays failed
+# with a manual retry. A test push is never resent automatically; its first outcome is the test result.
+AUTO_RETRY_LIMIT = 12
+_AUTO_RETRY_FIRST_MS = 30_000
+_AUTO_RETRY_LONGEST_MS = 30 * 60_000
+_TEST_PUSH = "media.notification.test"
+
+
 def notification_retry_allowed(state: str, receipt: dict | None) -> bool:
     return state == "rejected_before_send" and receipt is not None and receipt.get("retryable") is True
+
+
+def _auto_retry_wait_ms(retries: int) -> int:
+    return min(_AUTO_RETRY_LONGEST_MS, _AUTO_RETRY_FIRST_MS * 2**retries)
 
 
 def _delivery_summary(row, parts: list[dict]) -> dict:
@@ -48,7 +61,11 @@ def _delivery_summary(row, parts: list[dict]) -> dict:
         "revision": row["revision"],
         "state": state,
         "counts": dict(Counter(part["state"] for part in parts)),
-        "actions": {"retry": state in {"failed", "partial_success"} and any(notification_retry_allowed(part["state"], part) for part in parts)},
+        "actions": {
+            "retry": state in {"failed", "partial_success"} and any(notification_retry_allowed(part["state"], part) for part in parts),
+            # The part may already have arrived; resending it is the operator's call and may show the message twice.
+            "resend": any(part["state"] == "unknown" for part in parts),
+        },
     }
 
 
@@ -72,6 +89,12 @@ async def job_postprocess_in(tx: SqlTransaction, job_ids: list[str]) -> dict[str
 
 def _dump(value: dict) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def _explaining_code(parts: list[dict]) -> str | None:
+    """The code of a failed or uncertain part, else that of a part waiting for its automatic resend."""
+    failed = next((p.get("code") for p in parts if p["state"] in {"unknown", "rejected_before_send"}), None)
+    return failed or next((p["code"] for p in parts if p["state"] == "pending" and p.get("code")), None)
 
 
 def _state(parts: list[dict]) -> str:
@@ -245,10 +268,19 @@ class OutboxStore:
             if part["state"] != "dispatching":
                 raise MediaWorkflowError("LEASE_LOST", "分段投递租约已失效")
             part.update(asdict(receipt))
-            part["retry_at_ms"] = now + int(1000 * max(0, receipt.retry_after or 0))
-            state = _state(parts)
-            code = next((p.get("code") for p in parts if p["state"] in {"unknown", "rejected_before_send"}), None)
-            await self._updated(tx, row, state, parts, now, code=code)
+            wait_ms = int(1000 * max(0, receipt.retry_after or 0))
+            if self._resends_automatically(row, part):
+                retries = part.get("auto_retries", 0)
+                wait_ms = max(wait_ms, _auto_retry_wait_ms(retries))
+                part.update(state="pending", retryable=False, retry_from_code=receipt.code, auto_retries=retries + 1)
+            part["retry_at_ms"] = now + wait_ms
+            await self._updated(tx, row, _state(parts), parts, now, code=_explaining_code(parts))
+
+    @staticmethod
+    def _resends_automatically(row, part: dict) -> bool:
+        if not notification_retry_allowed(part["state"], part) or part.get("auto_retries", 0) >= AUTO_RETRY_LIMIT:
+            return False
+        return json.loads(row["payload_json"]).get("kind") != _TEST_PUSH
 
     @staticmethod
     def _view(row):
@@ -286,19 +318,32 @@ class OutboxStore:
         )
         return {"items": [self._view(r) for r in rows[:limit]], "next_cursor": rows[limit - 1]["event_id"] if len(rows) > limit else None}
 
-    async def retry_in(self, tx: SqlTransaction, event_id: str, owner_key: str, expected_revision: int) -> dict:
+    async def _requeue_in(self, tx: SqlTransaction, event_id: str, owner_key: str, expected_revision: int, action: str, selects) -> dict:
         row = await tx.fetchone(f"SELECT * FROM {_OUTBOX_ROWS} WHERE event_id=? AND owner_key=?", (event_id, owner_key))
         if row is None:
             raise MediaWorkflowError("NOT_FOUND", "投递回执不存在")
         if row["revision"] != expected_revision:
             raise MediaWorkflowError("REVISION_CONFLICT", "投递回执版本已变化", details={"current_revision": row["revision"]})
         view = self._view(row)
-        if not view["actions"]["retry"]:
-            code = "DELIVERY_OUTCOME_UNKNOWN" if view["state"] == "unknown" else "ACTION_NOT_SUPPORTED"
-            raise MediaWorkflowError(code, "该投递没有可安全重试的未发送分段")
+        if not view["actions"][action]:
+            if action == "retry":
+                code = "DELIVERY_OUTCOME_UNKNOWN" if view["state"] == "unknown" else "ACTION_NOT_SUPPORTED"
+                raise MediaWorkflowError(code, "该投递没有可安全重试的未发送分段")
+            raise MediaWorkflowError("ACTION_NOT_SUPPORTED", "该投递没有结果不确定的分段")
         parts = _receipt_parts(row)
         for part in parts:
-            if notification_retry_allowed(part["state"], part):
-                part.update(state="pending", code=None, retryable=False, retry_from_code=part.get("code"))
+            if selects(part):
+                # Each requeue by hand starts a new round of automatic resends.
+                part.update(state="pending", code=None, retryable=False, retry_from_code=part.get("code"), auto_retries=0)
         await self._updated(tx, row, "pending", parts, self.clock())
         return await self.get(event_id, owner_key, tx=tx)
+
+    async def retry_in(self, tx: SqlTransaction, event_id: str, owner_key: str, expected_revision: int) -> dict:
+        """Requeue the parts that were refused before they were sent."""
+        return await self._requeue_in(tx, event_id, owner_key, expected_revision, "retry", lambda part: notification_retry_allowed(part["state"], part))
+
+    async def resend_in(self, tx: SqlTransaction, event_id: str, owner_key: str, expected_revision: int) -> dict:
+        """Requeue parts whose outcome is unknown, with any refused before sending; a part that did arrive shows twice."""
+        return await self._requeue_in(
+            tx, event_id, owner_key, expected_revision, "resend", lambda part: part["state"] == "unknown" or notification_retry_allowed(part["state"], part)
+        )

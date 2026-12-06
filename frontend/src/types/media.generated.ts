@@ -1,7 +1,7 @@
 // 由 scripts/gen-media-types.mjs 从原生媒体后端合同生成，不要手改；合同变了就重新运行 pnpm gen:media-types。
-// media-contract-sha256: f2e437e0037a32b60b179bddd0170dc70f2bf274ccfcc93a05e847bc8e16ca5b
-// media-contract-paths: 180
-// media-contract-operations: 215
+// media-contract-sha256: 3650cb63d54c25c345c0da125b5f92e51b065c65037d11f2fd1ac61b8b429caf
+// media-contract-paths: 181
+// media-contract-operations: 216
 export type paths = Record<string, never>;
 export type webhooks = Record<string, never>;
 export interface components {

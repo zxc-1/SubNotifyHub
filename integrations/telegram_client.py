@@ -93,6 +93,8 @@ _RETRYABLE_EXC = (
     httpx.ReadError,
     httpx.WriteError,
     httpx.PoolTimeout,
+    # 代理没建起隧道，请求没到 Telegram，和连不上一样处理
+    httpx.ProxyError,
 )
 
 

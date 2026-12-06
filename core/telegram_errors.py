@@ -20,11 +20,12 @@ logger = get_biz_logger_adapter(__name__)
 TG_DELIVERY_UNKNOWN_KEY = "_delivery_unknown"
 TG_NOT_SENT_KEY = "_not_sent"
 
-# 请求还没发出去就失败的异常：建连失败/建连超时/等不到连接池空位/请求没写完。
+# 请求还没发出去就失败的异常：建连失败/建连超时/等不到连接池空位/代理没建起隧道/请求没写完。
+# - ProxyError：httpcore 只在 HTTP 代理回绝 CONNECT 或 SOCKS 握手失败时抛，这时请求还没写到 Telegram。
 # - WriteError：httpcore 的 HTTP/1.1 写请求时遇到写失败会吞掉、接着读响应（httpcore/_async/http11.py 的 except WriteError），
 #   能抛到这里的只有请求写完之前的失败（如 SOCKS5 握手）。前提是不开 HTTP/2：HTTP/2 读响应时也要写控制帧，写失败可能在请求发完之后。
 # - WriteTimeout 不算：超时只是不等了，没写完的部分还在 asyncio 的发送缓冲里，关连接前可能照样发完。
-TG_NOT_SENT_EXC: tuple[type[Exception], ...] = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.WriteError)
+TG_NOT_SENT_EXC: tuple[type[Exception], ...] = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.WriteError)
 
 
 def tg_delivery_unknown(data: Any) -> bool:
