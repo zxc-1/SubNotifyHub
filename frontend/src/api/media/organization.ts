@@ -10,6 +10,7 @@ import type {
   OrganizationImportBody,
   OrganizationImportView,
   OrganizationReference,
+  OrganizationRulePage,
   LegacyRulesView,
 } from '@/types/media'
 import { createIntent, sendIntent, type WriteIntent } from './request'
@@ -33,6 +34,9 @@ export function mediaOrganizationApi(api: ApiClient) {
       api.get<LegacyRulesView>(`${BASE}/legacy-rules`, undefined, { signal, noCache: true }),
     exportDocument: (format: 'native' | 'mediahelp', signal?: AbortSignal) =>
       api.get<OrganizationExportView>(`${BASE}/export`, { format }, { signal, noCache: true }),
+    /** 原生整理规则（只读）：旧格式读不出来时拿全局配置的版本号和规则条数 */
+    nativeRules: (signal?: AbortSignal) =>
+      api.get<OrganizationRulePage>(`${BASE}/rules`, undefined, { signal, noCache: true }),
     /** 整体保存 TMDB 智能目录（目录名 → 规则） */
     saveLegacyRulesIntent(
       revision: number,

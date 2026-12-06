@@ -21,6 +21,7 @@ describe('整理规则接口（TMDB 智能目录）', () => {
     await api.dictionary('tv-genres')
     await api.legacyRules()
     await api.exportDocument('mediahelp')
+    await api.nativeRules()
     expect(
       client.get.mock.calls.map(([path, params, opts]) => [path, params, opts.noCache]),
     ).toEqual([
@@ -28,6 +29,8 @@ describe('整理规则接口（TMDB 智能目录）', () => {
       ['/api/media/organization/reference/tv-genres', undefined, true],
       ['/api/media/organization/legacy-rules', undefined, true],
       ['/api/media/organization/export', { format: 'mediahelp' }, true],
+      // 旧格式读不出来时（原生规则在别处改过）拿版本号和条数
+      ['/api/media/organization/rules', undefined, true],
     ])
   })
 
