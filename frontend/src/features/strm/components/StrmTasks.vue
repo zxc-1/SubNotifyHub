@@ -638,5 +638,13 @@ a.st-count:hover {
   .st-map-actions {
     grid-column: 2;
   }
+  /* 「其他生成配置」没有开关：上面 .st-map 的两列会盖掉它的列设置，长路径占满第一列，
+     按钮落到宽度为 0 的第二列、撑出屏幕。这里改成一列，按钮放在下面 */
+  .st-map.st-loose-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .st-loose-row .st-map-actions {
+    grid-column: 1;
+  }
 }
 </style>

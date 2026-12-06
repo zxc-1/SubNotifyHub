@@ -12,6 +12,7 @@ import {
   makeItem,
   makeMovieSubscription,
   makeSearchSummary,
+  makeStrmProfile,
   makeSubscription,
 } from '../fixtures/media/subscriptions'
 
@@ -665,6 +666,15 @@ test.describe('STRM on phones', () => {
           ],
         }),
       ],
+      // 不属于任务的生成配置（订阅单独建的）：路径长、右边三个按钮
+      loose: [
+        makeStrmProfile({
+          profile_id: 'p9',
+          name: '订阅单独建的生成配置',
+          mapping_set_id: null,
+          output_root: '/private/tmp/strm/subscriptions/一个很长很长的输出目录名字',
+        }),
+      ],
       artifacts: [
         makeArtifact({
           artifact_id: 'a1',
@@ -677,7 +687,12 @@ test.describe('STRM on phones', () => {
     await page.setViewportSize(ULTRA_NARROW)
     await page.goto('/admin/strm', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('[data-task="t1"]')).toBeVisible()
+    await expect(page.locator('[data-profile="p9"] [data-action="archive"]')).toBeVisible()
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    // 窄屏上「其他生成配置」的按钮放在内容下面，不挤在右边
+    const looseMain = await page.locator('[data-profile="p9"] .st-loose-main').boundingBox()
+    const looseActions = await page.locator('[data-profile="p9"] .st-map-actions').boundingBox()
+    expect(looseActions!.y).toBeGreaterThanOrEqual(looseMain!.y + looseMain!.height - 1)
     await page.setViewportSize(LANDSCAPE)
     await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
 
