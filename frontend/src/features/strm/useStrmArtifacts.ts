@@ -2,7 +2,7 @@
 // GET /artifacts 只能按 profile 和状态筛，游标分页带 total，按产物 ID 排（stores/strm.py 的 list_artifacts）；
 // 后端没有按文字搜索。absolute_path 是服务器上的路径，界面只显示相对路径。
 // 筛选下拉里的配置名用任务和 profile 拼（任务名 · 映射 N）；读不到时直接写 profile ID。
-// 换播放授权（rotate）只对已生成、文件不见了的产物（别的回 INVALID_STATE），配置在生成时回 JOB_ALREADY_ACTIVE；
+// 换播放授权（rotate）只对已生成、文件不见了的产物（别的回 INVALID_STATE），配置有一轮生成在排队或在跑时回 JOB_ALREADY_ACTIVE；
 // 换了以后产物先变成「文件不见了」，后台跑一次修复按新授权重写，所以写成后重读这一条。
 import { computed, reactive, ref, shallowRef } from 'vue'
 import { AbortError, ApiError } from '@/api/errors'
@@ -44,7 +44,7 @@ interface Pending {
 
 const isCode = (err: unknown, code: string) => err instanceof ApiError && err.code === code
 const ROTATE_MESSAGES: Record<string, string> = {
-  JOB_ALREADY_ACTIVE: '这个配置正在生成，等跑完再换授权',
+  JOB_ALREADY_ACTIVE: '这个配置有一轮生成在排队或在跑，等它跑完再换授权',
   INVALID_STATE: '这个文件现在不能换授权：只有已生成或文件不见了的能换',
 }
 

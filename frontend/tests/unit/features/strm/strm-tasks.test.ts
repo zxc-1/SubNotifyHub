@@ -282,7 +282,7 @@ describe('STRM 任务列表', () => {
     )
     await row(w).find('[data-action="toggle-task"]').setValue(false)
     await flushPromises()
-    expect(toast.error).toHaveBeenLastCalledWith('这个任务正在运行，等这一轮跑完再改')
+    expect(toast.error).toHaveBeenLastCalledWith('有一轮生成在排队或在跑，等它跑完再操作')
   })
 
   it('没收到结果：顶部提示，再试发同一个请求；不再试就重新读取', async () => {
@@ -438,7 +438,7 @@ describe('STRM 任务列表', () => {
       expect(editorProps(w).error).toContain('MEDIA_STRM_ALLOWED_ROOTS')
       expect(editorProps(w).serverErrors).toEqual({})
       await save()
-      expect(editorProps(w).error).toBe('这个任务正在运行，等这一轮跑完再保存')
+      expect(editorProps(w).error).toBe('这个任务有一轮在排队或在跑，等它跑完再保存')
       expect(editorProps(w).open).toBe(true)
       // 关掉再打开：上次的错不再显示
       editor(w).vm.$emit('close')

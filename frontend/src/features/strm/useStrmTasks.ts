@@ -1,7 +1,7 @@
 // features/strm/useStrmTasks.ts —— STRM 任务页的数据和动作
 // 任务整表读（不分页），profile 按游标读完（上限 20 页），账号用来写「网盘 · 账号名」。
 // 每条映射的产物数用 GET /artifacts?profile_id=…&limit=1 的 total，读完列表后在后台慢慢补（同时最多 4 个）。
-// 动作都走写意图：409 版本冲突时重读这个任务并提示再操作一次；运行中改任务回 409 JOB_ALREADY_ACTIVE；
+// 动作都走写意图：409 版本冲突时重读这个任务并提示再操作一次；有一轮在排队或在跑时改任务、归档回 409 JOB_ALREADY_ACTIVE；
 // 没收到结果时页面顶部提示，可以用同一个请求再试，不再试就重新读取。
 // 新建 / 编辑的保存（saveTask）把失败的原因交回表单：版本冲突时重读、表单留着；后端 422 的字段对到表单。
 // 表单要的全局设置（默认播放地址、任务超时）读 /config，没读到不影响列表，表单就不带默认值。
@@ -58,7 +58,7 @@ export interface SaveResult {
 const SAVE_CONFLICT =
   '这个任务刚被别处改过，已经重新读取。你的改动还在，再点一次保存会按最新版本提交，同样几项会盖掉别处的改动。'
 const SAVE_MESSAGES: Record<string, string> = {
-  JOB_ALREADY_ACTIVE: '这个任务正在运行，等这一轮跑完再保存',
+  JOB_ALREADY_ACTIVE: '这个任务有一轮在排队或在跑，等它跑完再保存',
   PATH_OUTSIDE_ALLOWED_ROOT:
     '输出目录不在允许的范围内：要放在服务器 MEDIA_STRM_ALLOWED_ROOTS 设置的目录下',
   CREDENTIAL_UNAVAILABLE: '这个网盘账号现在用不了：先到「配置 → 网盘」重新核验',
@@ -183,7 +183,8 @@ export function useStrmTasks() {
         await refresh()
         toast.error('刚被别处改过，已经重新读取，请再操作一次')
       } else if (isCode(err, 'JOB_ALREADY_ACTIVE')) {
-        toast.error('这个任务正在运行，等这一轮跑完再改')
+        // 任务和单独的生成配置都会回这个；排队中的也算
+        toast.error('有一轮生成在排队或在跑，等它跑完再操作')
       } else {
         toast.error(errorText(err))
       }

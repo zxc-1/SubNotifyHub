@@ -228,7 +228,7 @@ describe('STRM 产物', () => {
       await flushPromises()
     }
     await rotate()
-    expect(toast.error).toHaveBeenLastCalledWith('这个配置正在生成，等跑完再换授权')
+    expect(toast.error).toHaveBeenLastCalledWith('这个配置有一轮生成在排队或在跑，等它跑完再换授权')
     await rotate()
     expect(toast.error).toHaveBeenLastCalledWith(
       '这个文件现在不能换授权：只有已生成或文件不见了的能换',
