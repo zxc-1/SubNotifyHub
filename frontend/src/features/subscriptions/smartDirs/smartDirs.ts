@@ -145,7 +145,7 @@ const PRESETS: Record<string, [group: string, name: string, example: string]> = 
   date_format: ['其他', '日期', '片名.年-月-日'],
   group_format: ['其他', '字幕组', '[字幕组]片名.S01E01'],
 }
-const GROUPS = ['剧集', '电影', '综艺', '动漫', '纪录片', '其他', '自定义模板', '已经没有的模板']
+const GROUPS = ['剧集', '电影', '综艺', '动漫', '纪录片', '其他', '自定义模板', '用不了的模板']
 /** 没选模板时后端用的命名（organization_settings._legacy_rule 的 default_file） */
 const DEFAULT_EXAMPLE: Record<MediaKind, string> = { movie: '片名 (年份)', tv: '片名.S01E01' }
 
@@ -158,7 +158,7 @@ export interface TemplateOption {
   value: string
   label: string
 }
-/** 模板下拉的分组：预设按类别，后端列出的其余 ID 是自建模板；选中的模板已经没有了也列出来，免得悄悄换掉 */
+/** 模板下拉的分组：预设按类别，后端列出的其余 ID 是自建模板；选中的模板用不了（删了或不适用于这种媒体）也列出来，免得悄悄换掉 */
 export function templateGroups(
   ids: readonly string[],
   current: string | null,
@@ -172,7 +172,7 @@ export function templateGroups(
     else add('自定义模板', { value: id, label: id })
   }
   if (current !== null && !ids.includes(current)) {
-    add('已经没有的模板', { value: current, label: current })
+    add('用不了的模板', { value: current, label: current })
   }
   return GROUPS.filter((g) => groups.has(g)).map((label) => ({
     label,
@@ -354,6 +354,39 @@ function conditionError(c: ConditionDraft): string | null {
   return null
 }
 
+const COUNTRY_FIELDS = ['production_countries', 'origin_country']
+const LETTERS = /^[A-Za-z]{2}$/
+
+/** 没有字典（或字典没读到）时直接填的一个值：按字段认，不认的写明原因 */
+export function parseValue(field: string, entry: string): { value: string } | { error: string } {
+  const value = field === 'release_year' ? entry.replace(/\s+/g, '') : entry.trim()
+  if (value.startsWith('!')) return { error: '不用写 !，要排除的填在「排除」里' }
+  if (field === 'genre_ids') {
+    return DIGITS.test(value) && Number(value) > 0
+      ? { value: String(Number(value)) }
+      : { error: '填 TMDB 的类型 ID（数字），例如 16' }
+  }
+  if (field === 'release_year') {
+    return validYears(value)
+      ? { value }
+      : { error: '年份写成 2020 或 2000-2010（1800～2200，前小后大）' }
+  }
+  if (COUNTRY_FIELDS.includes(field)) {
+    return LETTERS.test(value)
+      ? { value: value.toUpperCase() }
+      : { error: '填两个字母的地区代码，例如 JP' }
+  }
+  if (field === 'original_language') {
+    return LETTERS.test(value)
+      ? { value: value.toLowerCase() }
+      : { error: '填两个字母的语言代码，例如 ja' }
+  }
+  if (field === 'tmdb_keyword' && DIGITS.test(value) && Number(value) === 0) {
+    return { error: 'TMDB 关键词填 ID 时要大于 0' }
+  }
+  return { value }
+}
+
 function sizeError(min: number | null, max: number | null): string | null {
   const bad = (v: number | null) => v !== null && (!Number.isFinite(v) || v < 0 || v > MAX_GB)
   if (bad(min) || bad(max)) return '大小要填不小于 0 的数字'
@@ -365,7 +398,7 @@ function templateError(draft: SmartDirDraft, ctx: ValidationContext): string | n
   for (const media of draft.media_types) {
     const id = draft.templates[media]
     if (id !== null && !ctx.templates[media].includes(id)) {
-      return `${MEDIA_LABELS[media]}用的模板「${id}」已经没有了，换一个`
+      return `${MEDIA_LABELS[media]}用不了模板「${id}」，换一个`
     }
   }
   return null
@@ -423,4 +456,40 @@ export function sizeText(dir: RawDirectory): string | null {
   if (min !== null) return `${min} GB 以上`
   if (max !== null) return `${max} GB 以下`
   return null
+}
+
+// ---- 导入 ----
+
+export interface LegacyDocument {
+  version: '1.0'
+  exportTime: string
+  tmdbDirectoryConfig: Record<string, LegacyDirectoryInput>
+}
+export type ImportCheck = { document: LegacyDocument; count: number } | { error: string }
+
+/**
+ * 读进来的 JSON 是不是 MediaHelp 导出的 TMDB 智能目录。后端的文档模型不收别的字段，这里只留
+ * version、exportTime、tmdbDirectoryConfig 三项。原生格式会换掉整个整理配置，之后这张表单
+ * 就读不出来了，所以这里不收。
+ */
+export function legacyDocument(value: unknown): ImportCheck {
+  if (isRecord(value) && value.format === 'subnotifyhub_organization') {
+    return { error: '这是本程序导出的整理配置，这里只能导入 MediaHelp 的 TMDB 智能目录' }
+  }
+  if (!isRecord(value) || !isRecord(value.tmdbDirectoryConfig)) {
+    return { error: '文件里没有 TMDB 智能目录（tmdbDirectoryConfig）' }
+  }
+  const config = value.tmdbDirectoryConfig
+  const count = Object.keys(config).length
+  if (count > MAX_SMART_DIRS) {
+    return { error: `一次最多 ${MAX_SMART_DIRS} 条规则，文件里有 ${count} 条` }
+  }
+  return {
+    document: {
+      version: '1.0',
+      exportTime: typeof value.exportTime === 'string' ? value.exportTime : '',
+      tmdbDirectoryConfig: config as Record<string, LegacyDirectoryInput>,
+    },
+    count,
+  }
 }

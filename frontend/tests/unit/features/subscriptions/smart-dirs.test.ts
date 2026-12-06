@@ -189,9 +189,9 @@ describe('TMDB 智能目录：列表上的说明', () => {
     expect(sd.templateText('constructor', 'tv')).toBe('自定义模板 constructor')
   })
 
-  it('模板下拉按类别分组，选中的模板已经没有了也列出来', () => {
+  it('模板下拉按类别分组，选中的模板用不了也列出来', () => {
     const groups = sd.templateGroups(['tv_plex', 'movie_simple', 'mine'], 'gone')
-    expect(groups.map((g) => g.label)).toEqual(['剧集', '电影', '自定义模板', '已经没有的模板'])
+    expect(groups.map((g) => g.label)).toEqual(['剧集', '电影', '自定义模板', '用不了的模板'])
     expect(groups[0].options).toEqual([{ value: 'tv_plex', label: 'Plex：片名 - S01E01' }])
     expect(sd.templateGroups(['constructor'], null)).toEqual([
       { label: '自定义模板', options: [{ value: 'constructor', label: 'constructor' }] },
@@ -202,5 +202,59 @@ describe('TMDB 智能目录：列表上的说明', () => {
     expect(sd.dictionariesFor('genre_ids', ['movie', 'tv'])).toEqual(['movie-genres', 'tv-genres'])
     expect(sd.dictionariesFor('origin_country', ['tv'])).toEqual(['countries'])
     expect(sd.dictionariesFor('title_keyword', ['tv'])).toEqual([])
+  })
+})
+
+describe('TMDB 智能目录：导入文件', () => {
+  it('MediaHelp 导出的文件：只留后端认的三项', () => {
+    const file = {
+      version: '1.0',
+      exportTime: 't',
+      tmdbDirectoryConfig: { 日剧: jp.dir },
+      extra: 1,
+    }
+    expect(sd.legacyDocument(file)).toEqual({
+      document: { version: '1.0', exportTime: 't', tmdbDirectoryConfig: { 日剧: jp.dir } },
+      count: 1,
+    })
+    expect(sd.legacyDocument({ tmdbDirectoryConfig: {} })).toMatchObject({
+      document: { version: '1.0', exportTime: '' },
+      count: 0,
+    })
+  })
+
+  it('不是这种文件时说明原因', () => {
+    expect(sd.legacyDocument([1])).toEqual({
+      error: '文件里没有 TMDB 智能目录（tmdbDirectoryConfig）',
+    })
+    expect(sd.legacyDocument({ format: 'subnotifyhub_organization', version: 1 })).toEqual({
+      error: '这是本程序导出的整理配置，这里只能导入 MediaHelp 的 TMDB 智能目录',
+    })
+    const many = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`d${i}`, {}]))
+    expect(sd.legacyDocument({ tmdbDirectoryConfig: many })).toEqual({
+      error: '一次最多 200 条规则，文件里有 201 条',
+    })
+    delete many.d0
+    expect(sd.legacyDocument({ tmdbDirectoryConfig: many })).toMatchObject({ count: 200 })
+  })
+})
+
+describe('TMDB 智能目录：没有字典时直接填的值', () => {
+  it('按字段认：类型是数字 ID，地区、语言是两个字母的代码，年份去掉空格', () => {
+    expect(sd.parseValue('genre_ids', '016')).toEqual({ value: '16' })
+    expect(sd.parseValue('genre_ids', '动画')).toHaveProperty('error')
+    expect(sd.parseValue('origin_country', 'jp')).toEqual({ value: 'JP' })
+    expect(sd.parseValue('production_countries', '日本')).toHaveProperty('error')
+    expect(sd.parseValue('original_language', 'JA')).toEqual({ value: 'ja' })
+    expect(sd.parseValue('release_year', '2000 - 2010')).toEqual({ value: '2000-2010' })
+    expect(sd.parseValue('release_year', '2010-2000')).toHaveProperty('error')
+    expect(sd.parseValue('tmdb_keyword', '0')).toHaveProperty('error')
+    expect(sd.parseValue('title_keyword', '  剧场版 ')).toEqual({ value: '剧场版' })
+  })
+
+  it('! 开头的不收：排除的值填在排除那一栏', () => {
+    expect(sd.parseValue('title_keyword', '!预告')).toEqual({
+      error: '不用写 !，要排除的填在「排除」里',
+    })
   })
 })
